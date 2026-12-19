@@ -1,0 +1,16 @@
+# Runs the tests that need no HPP data on every push and pull request:
+# the runner on a toy pipeline, the report-table rules on synthetic data, and the publication check.
+name: tests
+on: [push, pull_request]
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pyyaml pandas numpy scipy
+      - run: python -I tests/check_public.py
+      - run: python -I tests/workflow/test_run.py
+      - run: python -I tests/workflow/test_report_rules.py
