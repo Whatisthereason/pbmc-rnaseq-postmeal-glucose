@@ -25,7 +25,7 @@ Environments in the image:
 
 | Environment | Contents | Call |
 |---|---|---|
-| main | Python 3.12, R 4.4, IOBR, WGCNA, limma, TRUST4, samtools | directly |
+| main | Python 3.12, R 4.4, IOBR, WGCNA, limma, lme4, fastFMM, VIPER, DoRothEA, GO.db, TRUST4, samtools | directly |
 | `herv` | Python 3.10, Telescope 1.0.3, bowtie2, featureCounts | `herv <command>` |
 | `gwas` | regenie | `gwas <command>` |
 
@@ -39,9 +39,10 @@ Build (needs Podman, internet, about 16 GB free disk):
 The smoke test must end with `SMOKE TEST PASSED`. Known flaw: it can stop with exit code 141 (a `| head -1`
 under `set -o pipefail`); run it again.
 
-Image used for the reported results: `cgm-pbmc:20261119`,
-image ID `sha256:d3e70e7b7cf70bbce42a343f2bbd383ece5acc9005d0c436adec35471e53dac8`,
-exported archive sha256 `5c6ec6cfd9b8dd1f1f6a679328245e7015172a65f132bd60fcbeedaf282312e3`.
+Results in the course report: modules up to the deconvolution checks ran in `cgm-pbmc:20261119`
+(image ID `sha256:d3e70e7b7cf70bbce42a343f2bbd383ece5acc9005d0c436adec35471e53dac8`); the mixed-model, prediction,
+gene-module and regulon rules ran in the co-author's R 4.4 images. This recipe merges both into one image
+(lme4 2.0-6 here); it has not yet been built and re-run, so small numerical differences are possible.
 
 ## Changing the software
 
