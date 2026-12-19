@@ -1,0 +1,196 @@
+# Module deconvolution_validation: do the estimated cell fractions agree with measured blood counts, behave as
+# expected with age, sex, BMI and batch (positive controls).
+# One rule per check; the comment above each rule says what it checks. Every rule runs in the analysis image.
+rules:
+  # RNA scores and deconvolution vs measured blood counts
+  - name: dv_blood_counts
+    module: deconvolution_validation
+    script: scripts/deconvolution_validation/blood_counts.py
+    env: analysis
+    input:
+      analysable: "{results}/qc/analysable.csv"
+      keep: "{results}/expression/keep.csv"
+      blood_tests: "{results}/ingest/blood_tests.csv"
+      counts: "{results}/expression/counts.csv.gz"
+      size_factors_kept: "{results}/expression/size_factors_kept.csv"
+      pcs_kept: "{results}/expression/pcs_kept.csv"
+    output:
+      blood_counts: "{results}/deconvolution_validation/blood_counts.csv"
+    params:
+      tde1_first_batch: deconvolution_validation.tde1_first_batch
+      timezone: deconvolution_validation.timezone
+      lymphocytes_pct: deconvolution_validation.lymphocytes_pct
+      monocytes_pct: deconvolution_validation.monocytes_pct
+      neutrophils_pct: deconvolution_validation.neutrophils_pct
+      cbc_window_days: deconvolution_validation.cbc_window_days
+      cbc_wide_days: deconvolution_validation.cbc_wide_days
+      min_n_spearman: deconvolution_validation.min_n_spearman
+      cell_score_genes: deconvolution_validation.cell_score_genes
+
+  # ABIS and CIBERSORT vs blood counts, library chemistry and each other
+  - name: dv_deconv_check
+    module: deconvolution_validation
+    script: scripts/deconvolution_validation/deconv_check.py
+    env: analysis
+    input:
+      analysable: "{results}/qc/analysable.csv"
+      keep: "{results}/expression/keep.csv"
+      abis: "{results}/deconvolution/abis.csv"
+      cibersort: "{results}/deconvolution/iobr_cibersort.csv"
+      lm22_signature: "{deconvolution.lm22_path}"   # cell-type names checked against its header
+      blood_counts: "{results}/deconvolution_validation/blood_counts.csv"
+    output:
+      stats: "{results}/deconvolution_validation/deconv_check.csv"
+    params:
+      tde1_first_batch: deconvolution_validation.tde1_first_batch
+      cell_groups: deconvolution_validation.cell_groups
+      cbc_window_days: deconvolution_validation.cbc_window_days
+      n_boot: deconvolution_validation.n_boot
+      seed: deconvolution_validation.seed
+
+  # positive control: known age and sex effects on cell types
+  - name: dv_cells_age_sex
+    module: deconvolution_validation
+    script: scripts/deconvolution_validation/cells_age_sex.py
+    env: analysis
+    input:
+      analysable: "{results}/qc/analysable.csv"
+      keep: "{results}/expression/keep.csv"
+      anthro: "{results}/ingest/anthro.csv"
+      abis: "{results}/deconvolution/abis.csv"
+      cibersort: "{results}/deconvolution/iobr_cibersort.csv"
+      lm22_signature: "{deconvolution.lm22_path}"   # cell-type names checked against its header
+      blood_counts: "{results}/deconvolution_validation/blood_counts.csv"
+    output:
+      stats: "{results}/deconvolution_validation/cells_age_sex.csv"
+    params:
+      tde1_first_batch: deconvolution_validation.tde1_first_batch
+      bmi_field: deconvolution_validation.bmi_field
+      cells: deconvolution_validation.cells
+      pass_min_expected: deconvolution_validation.pass_min_expected
+      age_split: deconvolution_validation.age_split
+      cbc_window_days: deconvolution_validation.cbc_window_days
+
+  # composition checks: BMI genes vs neutrophil contamination, monocytes by sex
+  - name: dv_composition_check
+    module: deconvolution_validation
+    script: scripts/deconvolution_validation/composition_check.py
+    env: analysis
+    input:
+      analysable: "{results}/qc/analysable.csv"
+      keep: "{results}/expression/keep.csv"
+      anthro: "{results}/ingest/anthro.csv"
+      size_factors_kept: "{results}/expression/size_factors_kept.csv"
+      counts: "{results}/expression/counts.csv.gz"
+      raw_counts: "{results}/ingest/raw_counts.csv.gz"
+      blood_counts: "{results}/deconvolution_validation/blood_counts.csv"
+      cibersort: "{results}/deconvolution/iobr_cibersort.csv"
+      lm22_signature: "{deconvolution.lm22_path}"   # cell-type names checked against its header
+    output:
+      bmi_t: "{results}/deconvolution_validation/composition_bmi_t.csv"
+      stats: "{results}/deconvolution_validation/composition_check.csv"
+    params:
+      tde1_first_batch: deconvolution_validation.tde1_first_batch
+      bmi_field: deconvolution_validation.bmi_field
+      neutrophil_genes: deconvolution_validation.neutrophil_genes
+      monocyte_genes: deconvolution_validation.monocyte_genes
+      bmi_genes: deconvolution_validation.bmi_genes
+      purity_genes: deconvolution_validation.purity_genes
+      neutrophil_purity_gene: deconvolution_validation.neutrophil_purity_gene
+      min_panel_genes: deconvolution_validation.min_panel_genes
+      age_split: deconvolution_validation.age_split
+      fdr: deconvolution_validation.fdr
+      n_top: deconvolution_validation.n_top
+      cbc_window_days: deconvolution_validation.cbc_window_days
+      neutrophils_pct: deconvolution_validation.neutrophils_pct
+      lm22_monocyte_prefix: deconvolution_validation.lm22_monocyte_prefix
+      raw_chunk_rows: deconvolution_validation.raw_chunk_rows
+
+  # checks of every IOBR method
+  - name: dv_iobr_check
+    module: deconvolution_validation
+    script: scripts/deconvolution_validation/iobr_check.py
+    env: analysis
+    input:
+      analysable: "{results}/qc/analysable.csv"
+      keep: "{results}/expression/keep.csv"
+      anthro: "{results}/ingest/anthro.csv"
+      blood_counts: "{results}/deconvolution_validation/blood_counts.csv"
+      cibersort: "{results}/deconvolution/iobr_cibersort.csv"
+      cibersort_abs: "{results}/deconvolution/iobr_cibersort_abs.csv"
+      quantiseq: "{results}/deconvolution/iobr_quantiseq.csv"
+      epic: "{results}/deconvolution/iobr_epic.csv"
+      mcpcounter: "{results}/deconvolution/iobr_mcpcounter.csv"
+    output:
+      columns: "{results}/deconvolution_validation/iobr_columns.txt"
+      stats: "{results}/deconvolution_validation/iobr_check.csv"
+    params:
+      tde1_first_batch: deconvolution_validation.tde1_first_batch
+      bmi_field: deconvolution_validation.bmi_field
+      iobr_tables: deconvolution_validation.iobr_tables
+      iobr_methods: deconvolution_validation.iobr_methods
+      immunology_tests: deconvolution_validation.immunology_tests
+      max_not_expected: deconvolution_validation.max_not_expected
+      n_boot: deconvolution_validation.n_boot
+      seed: deconvolution_validation.seed
+
+  # is every IOBR table attached to the right people
+  - name: dv_iobr_attached
+    module: deconvolution_validation
+    script: scripts/deconvolution_validation/iobr_attached.py
+    env: analysis
+    input:
+      analysable: "{results}/qc/analysable.csv"
+      keep: "{results}/expression/keep.csv"
+      cibersort: "{results}/deconvolution/iobr_cibersort.csv"
+      cibersort_abs: "{results}/deconvolution/iobr_cibersort_abs.csv"
+      quantiseq: "{results}/deconvolution/iobr_quantiseq.csv"
+      epic: "{results}/deconvolution/iobr_epic.csv"
+      mcpcounter: "{results}/deconvolution/iobr_mcpcounter.csv"
+    output:
+      stats: "{results}/deconvolution_validation/iobr_attached.csv"
+    params:
+      tde1_first_batch: deconvolution_validation.tde1_first_batch
+      iobr_tables: deconvolution_validation.iobr_tables
+      cell_columns: deconvolution_validation.cell_columns
+      attached_rho: deconvolution_validation.attached_rho
+      unclear_rho: deconvolution_validation.unclear_rho
+      large_difference: deconvolution_validation.large_difference
+
+  # library chemistry in each method's estimates
+  - name: dv_iobr_chemistry
+    module: deconvolution_validation
+    script: scripts/deconvolution_validation/iobr_chemistry.py
+    env: analysis
+    input:
+      analysable: "{results}/qc/analysable.csv"
+      keep: "{results}/expression/keep.csv"
+      cibersort: "{results}/deconvolution/iobr_cibersort.csv"
+      quantiseq: "{results}/deconvolution/iobr_quantiseq.csv"
+      epic: "{results}/deconvolution/iobr_epic.csv"
+      mcpcounter: "{results}/deconvolution/iobr_mcpcounter.csv"
+    output:
+      stats: "{results}/deconvolution_validation/iobr_chemistry.csv"
+    params:
+      tde1_first_batch: deconvolution_validation.tde1_first_batch
+      methods: deconvolution_validation.methods
+      fit_columns: deconvolution_validation.fit_columns
+      large_d: deconvolution_validation.large_d
+      small_d: deconvolution_validation.small_d
+
+  # positive control on the CGM cohort
+  - name: dv_positive_control
+    module: deconvolution_validation
+    script: scripts/deconvolution_validation/positive_control.py
+    env: analysis
+    input:
+      cibersort: "{results}/deconvolution/iobr_cibersort.csv"
+      persons: "{results}/cgm_phenotype/persons_covariates.csv"
+    output:
+      stats: "{results}/deconvolution_validation/positive_control.csv"
+      persons: "{results}/deconvolution_validation/positive_control_persons.csv"
+    params:
+      column_suffix: deconvolution_validation.column_suffix
+      min_nonzero: deconvolution_validation.min_nonzero
+      fdr: deconvolution_validation.fdr
+      n_show: deconvolution_validation.n_show

@@ -1,0 +1,19 @@
+# Module repertoire_herv: TRUST4 pilot on aligned reads. The HERV pilots were removed 2026-12-17.
+# All rules need the analysis image (TRUST4).
+rules:
+  - name: trust4_run                   # the TRUST4 call (external program)
+    module: repertoire_herv
+    script: scripts/repertoire_herv/trust4_run.py
+    env: analysis
+    input: {pilot_paths: "{results}/ingest/pilot_paths.csv"}
+    output: {reports: "{results}/repertoire_herv/trust4/reports.csv"}
+    params: {fasta: repertoire_herv.trust4_fasta, imgt: repertoire_herv.trust4_imgt, threads: repertoire_herv.threads}
+
+  - name: trust4_pilot                 # parsing the TRUST4 reports
+    module: repertoire_herv
+    script: scripts/repertoire_herv/trust4_pilot.py
+    env: analysis
+    input: {reports: "{results}/repertoire_herv/trust4/reports.csv", pilot_paths: "{results}/ingest/pilot_paths.csv",
+            analysable: "{results}/qc/analysable.csv"}
+    output: {pilot: "{results}/repertoire_herv/trust4_pilot.csv"}
+    params: {min_complete: repertoire_herv.trust4_min_complete, min_share: repertoire_herv.trust4_min_share}

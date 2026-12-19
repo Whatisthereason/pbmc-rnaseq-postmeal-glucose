@@ -1,0 +1,127 @@
+# Module cgm_phenotype: person-level traits from post-dinner glucose curves and whole CGM records.
+# Placeholders: {results} = pipeline outputs; {S} = studies/rna-seq; {studies} = studies root.
+# External inputs (the co-author's tables, used as is, never copied): {S}/paper_method/... (dinner tables), {S}/results/...
+# (CGM and clinical tables), {studies}/hpp_datasets/cgm (one CGM time-series file per record).
+rules:
+  - name: cgm_cohort
+    module: cgm_phenotype
+    script: scripts/cgm_phenotype/cohort.py
+    env: analysis
+    input:
+      curves: "{S}/paper_method/highest_calory_windows/dinner/03_paper_dinner_curves.parquet"
+      keep: "{results}/expression/keep.csv"
+      cgm: "{S}/results/cgm_filtered.parquet"
+      analysable: "{results}/qc/analysable.csv"
+    output: {cohort: "{results}/cgm_phenotype/cohort.csv"}
+    params:
+      baseline_stage: cgm_phenotype.cohort.baseline_stage
+      batch_column_regex: cgm_phenotype.cohort.batch_column_regex
+      small_level: cgm_phenotype.cohort.small_level
+      max_levels_listed: cgm_phenotype.cohort.max_levels_listed
+      top_batches: cgm_phenotype.cohort.top_batches
+      level_quantile: cgm_phenotype.cohort.level_quantile
+
+  - name: cgm_dinner_features
+    module: cgm_phenotype
+    script: scripts/cgm_phenotype/dinner_features.py
+    env: analysis
+    input:
+      curves: "{S}/paper_method/highest_calory_windows/dinner/03_paper_dinner_curves.parquet"
+      cohort: "{results}/cgm_phenotype/cohort.csv"
+    output:
+      dinners: "{results}/cgm_phenotype/dinner_features.csv"
+      persons: "{results}/cgm_phenotype/person_features.csv"
+      icc: "{results}/cgm_phenotype/icc_report.csv"
+    params:
+      curve_minutes: cgm_phenotype.curve.minutes
+      baseline_column: cgm_phenotype.curve.baseline_column
+      iauc_end_min: cgm_phenotype.curve.iauc_end_min
+      icc_columns: cgm_phenotype.icc.columns
+      n_boot: cgm_phenotype.icc.n_boot
+      seed: cgm_phenotype.icc.seed
+      ci_percentiles: cgm_phenotype.icc.ci_percentiles
+
+  - name: cgm_dinner_covariates
+    module: cgm_phenotype
+    script: scripts/cgm_phenotype/dinner_covariates.py
+    env: analysis
+    input:
+      dinners: "{results}/cgm_phenotype/dinner_features.csv"
+      items: "{S}/paper_method/highest_calory_windows/dinner/03_paper_dinner_items.parquet"
+      meals: "{S}/paper_method/highest_calory_windows/dinner/03_paper_dinner_meals.parquet"
+    output: {model_input: "{results}/cgm_phenotype/stage2_in.csv"}
+    params:
+      baseline_column: cgm_phenotype.curve.baseline_column
+      nutrients: cgm_phenotype.dinner_covariates.nutrients
+      winsor_quantile: cgm_phenotype.dinner_covariates.winsor_quantile
+      kcal_rel_tol: cgm_phenotype.dinner_covariates.kcal_rel_tol
+      kcal_abs_tol: cgm_phenotype.dinner_covariates.kcal_abs_tol
+      atwater: cgm_phenotype.dinner_covariates.atwater
+      ratio_quantiles: cgm_phenotype.dinner_covariates.ratio_quantiles
+      implausible_above: cgm_phenotype.dinner_covariates.implausible_above
+      check_quantile: cgm_phenotype.dinner_covariates.check_quantile
+
+  # R: lmer(y ~ 5 z-covariates + (1|participant), REML) per outcome, and without covariates.
+  - name: cgm_lme4
+    module: cgm_phenotype
+    script: scripts/cgm_phenotype/stage2_lme4.R
+    env: analysis
+    input: {model_input: "{results}/cgm_phenotype/stage2_in.csv"}
+    output:
+      variance_table: "{results}/cgm_phenotype/variance_table.csv"
+      blups: "{results}/cgm_phenotype/person_blups.csv"
+    params:
+      outcome_prefix: cgm_phenotype.mixed_model.outcome_prefix
+      scalar_outcomes: cgm_phenotype.mixed_model.scalar_outcomes
+      covariate_prefix: cgm_phenotype.mixed_model.covariate_prefix
+
+  - name: cgm_person_table
+    module: cgm_phenotype
+    script: scripts/cgm_phenotype/person_table.py
+    env: analysis
+    input:
+      blups: "{results}/cgm_phenotype/person_blups.csv"
+      clinical: "{S}/results/clinical_variables_expanded_yearly0_filtered.parquet"
+      analysable: "{results}/qc/analysable.csv"
+      curves: "{S}/paper_method/highest_calory_windows/dinner/03_paper_dinner_curves.parquet"
+      cgm: "{S}/results/cgm_filtered.parquet"
+    output:
+      table: "{results}/cgm_phenotype/person_table.csv"
+      persons_covariates: "{results}/cgm_phenotype/persons_covariates.csv"   # read by deconvolution_validation
+    params: {timezone: expression.timezone}
+
+  - name: cgm_record_features
+    module: cgm_phenotype
+    script: scripts/cgm_phenotype/record_features.py
+    env: analysis
+    input:
+      table: "{results}/cgm_phenotype/person_table.csv"
+      cgm: "{S}/results/cgm_filtered.parquet"
+      series_dir: "{studies}/hpp_datasets/cgm"   # directory; record paths in cgm_filtered are relative to it
+    output:
+      features: "{results}/cgm_phenotype/record_features.csv"
+      split_half: "{results}/cgm_phenotype/record_split_half.csv"
+    params:
+      min_points: cgm_phenotype.record.min_points
+      min_half_points: cgm_phenotype.record.min_half_points
+      min_night_points: cgm_phenotype.record.min_night_points
+      night_hours: cgm_phenotype.record.night_hours
+      range_mgdl: cgm_phenotype.record.range_mgdl
+      percentiles: cgm_phenotype.record.percentiles
+
+  - name: cgm_record_vs_cibersort
+    module: cgm_phenotype
+    script: scripts/cgm_phenotype/record_vs_cibersort.py
+    env: analysis
+    input:
+      table: "{results}/cgm_phenotype/person_table.csv"
+      features: "{results}/cgm_phenotype/record_features.csv"
+      cibersort: "{results}/deconvolution/iobr_cibersort.csv"
+    output:
+      table: "{results}/cgm_phenotype/record_vs_cibersort.csv"
+      cell_types: "{results}/cgm_phenotype/cgm_feature_cell_types.csv"     # cell types tested; read by prediction
+    params:
+      cell_suffix: cgm_phenotype.record_vs_cibersort.cell_suffix
+      max_zero_share: cgm_phenotype.record_vs_cibersort.max_zero_share
+      fdr_levels: cgm_phenotype.record_vs_cibersort.fdr_levels
+      top_rows: cgm_phenotype.record_vs_cibersort.top_rows

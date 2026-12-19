@@ -1,0 +1,457 @@
+# Paths and run environments of the submission pipeline, read by workflow/run.py.
+# {name} is replaced by paths.name, or by a dotted config key such as {images.analysis}; values may refer to each other.
+paths:
+  studies: /path/to/studies        # SET THIS: root folder of the study data in your environment
+  S: "{studies}/rna-seq"
+  results: "{S}/submission/data"   # intermediate data and outputs of every rule
+
+images:
+  analysis: analysis-image:tag       # SET THIS: container image with Python 3.12 and R 4.4 (see README, Software)
+
+# The command of each env. {interpreter} is python for .py and Rscript for .R; {script}, {json} and {workflow}
+# are absolute paths filled in by the runner ({workflow} is the folder of run.py).
+envs:
+  pheno: [/path/to/pheno/bin/python, "{script}", "{json}"]   # SET THIS: Python of the HPP environment
+  analysis: [docker, run, --rm, --network, none, --user, "1000:1000", -v, "{studies}:{studies}", -w, "{workflow}",
+             -e, "PYTHONPATH={workflow}", -e, "PIPELINE_WORKFLOW={workflow}",
+             "{images.analysis}", "{interpreter}", "{script}", "{json}"]
+
+# Expression filtering, normalisation and the batch/sex check; values as in the earlier analysis, with reasons and dates.
+expression:
+  # Keep a gene if at least min_fraction of people have >= min_count counts.
+  # Fixed 2026-10-21, before the filter saw real data.
+  min_count: 10
+  min_fraction: 0.2
+  # PCA on the n_top_genes most variable genes (log2 of normalised counts).
+  n_top_genes: 2000
+  # Number of principal components kept.
+  n_pcs: 10
+  # Marker genes used to interpret the PCs (cell types and contamination).
+  marker_genes: {"monocytes": "CD14", "T cells": "CD3E", "B cells": "MS4A1", "NK cells": "NKG7",
+                 "platelets": "PPBP", "red cells": "HBD", "neutrophils": "DEFA3"}
+  # Local time of the blood draw.
+  timezone: Asia/Jerusalem
+  # Possible mixtures = BOTH the female gene and the male genes clearly expressed
+  # (log2(CPM + 1) of XIST, and of the summed Y genes). Set 2026-11-16 AFTER seeing the sex-check
+  # plot: women's Y background is ~1-4, men's XIST ~0-1.5, so these cut-offs sit above both.
+  mixture_xist_log2: 3
+  mixture_y_log2: 5
+  # Marker genes for rough cell-type scores in the batch check (not a deconvolution).
+  cell_score_genes:
+    "T cells": [CD3E, CD3D, CD2, IL7R]
+    "NK cells": [NKG7, GNLY, PRF1, KLRD1]
+    "monocytes": [CD14, LYZ, S100A8, FCN1]
+    "B cells": [MS4A1, CD79A, CD19]
+    "platelets": [PPBP, PF4, GP9]
+  # Sequencing groups excluded after the sample-identity check (batch -> list of pools, or "all").
+  # Decided 2026-11-16. Batch and pool names are text: keep the quotes.
+  excluded_groups:
+    "20240102": all
+    "20230508": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "27", "28"]
+
+# Data loading and sample QC; values as in the earlier analysis.
+# Codings are lists of pairs, so integer codes stay integers through the rule JSON.
+ingest:
+  key: [participant_id, cohort, research_stage, array_index]   # one sequenced sample = one combination of these
+  baseline: "00_00_visit"            # CGM was worn only at the baseline visit
+  sex_coding: [[1, Male], [0, Female]]   # check the raw values printed by rule ingest_samples
+  # ERCC/SIRV are artificial spike-in RNAs, not human genes. The separator is optional, so this pattern also removes
+  # the human gene ERCC1 (ERCC2, ERCC3, ... too). Kept as in the runs that produced the results.
+  spikein_regex: "^(ERCC|SIRV)[-_]?\\d"
+  # DNA sex fields of 014-human_genetics, checked on knowledgebase.pheno.ai, 2026-11-16
+  dna_fields: [genetic_sex, chr_x_proportion, chr_y_proportion, sample_qc_gender_match_check]
+  # Blood counts of 016-blood_tests (participant uploads from their health fund, not taken at the visit);
+  # field names from knowledgebase.pheno.ai/datasets/016-blood_tests.html (2026-11-16)
+  cbc_fields: ["bt__wbc_float_value",
+               "bt__lymphocytes_%_float_value", "bt__lymphocytes_abs_float_value",
+               "bt__monocytes_%_float_value", "bt__monocytes_abs_float_value",
+               "bt__neutrophils_%_float_value", "bt__neutrophils_abs_float_value",
+               "bt__platelets_float_value"]
+  # 002-anthropometrics, measured at the HPP visit; field names checked in the HPP dataset documentation (2026-11-16)
+  anthro_fields: [bmi, waist_circumference]
+  # Library-preparation enzyme: Nextera transposase before May 2023, TDE1 after (024-rna_seq page).
+  # The PC1 step lies between batch 20230508 and 20230524, so 20230524 is the first TDE1 batch.
+  tde1_first_batch: "20230524"
+  # TRUST4/HERV pilot, fixed 2026-11-19 before any read file was opened: 5 kept people per
+  # cDNA-library chemistry x recorded sex = 20 people, drawn with this seed
+  pilot_per_group: 5
+  pilot_seed: 20261119
+  # Read files of 024-rna_seq (field names from the HPP data dictionary)
+  file_fields: [full_aligned_bam, full_deduplicated_bam, trimmed_fastq, raw_fastq_r1, raw_fastq_r2]
+
+qc:
+  # The QC and "worry" thresholds were fixed BEFORE looking at the data (changes are logged with a reason).
+  # A sample fails if it is more than n_mads robust SDs from the median on the bad side:
+  # [column, bad side, use log scale]
+  n_mads: 3
+  qc_rules: [[library_size, low, true],
+             [n_genes_detected, low, true],
+             [star__mismatch_rate, high, false],
+             [star__multimapped_percent, high, false]]
+  female_genes: [XIST]
+  male_genes: [RPS4Y1, DDX3Y, KDM5D, EIF1AY]
+  purity_genes: [HBD, AHSP, DEFA3, CLC, PPBP]      # red cells, neutrophils, eosinophils, platelets
+  biology_genes: [TXNIP, S100A8, S100A9, S100A12, CD14, FCGR3A, LYZ,
+                  ITGB2, NFKBIA, IL1B, RELA, IRF7, TLR4, TLR2, SHC1,
+                  NLRP3, SLC2A1, HIF1A, TNF, IL6, CCL2]
+  # A gene is "robust" if its median raw count >= 10, "low" if median >= 1 and at most half the people have zero
+  robust_median: 10
+  # What would worry us
+  max_qc_fail: 0.05          # more than 5 % of samples failing QC
+  max_sex_mismatch: 0.02     # more than 2 % of samples with the wrong sex
+  core_genes: [S100A8, S100A9, CD14, LYZ]   # must all be robust
+  # DNA genetic_sex coding is not documented. Inferred 2026-11-16 from chr_y_proportion
+  # (code 0: 1st-99th percentile 0.0025-0.0040; code 1: 0.0075-0.0107; no overlap).
+  dna_sex_coding: [[0, Female], [1, Male]]
+
+# Cell-type deconvolution (CIBERSORT/LM22, IOBR methods, xCell). Values as in the earlier analysis, with reasons
+# and dates. Rule iobr_matrix also uses images.analysis.
+deconvolution:
+  # LM22 signature matrix (CIBERSORT; not included in this repository, see README). Only its header is read: the
+  # 22 cell-type names. lm22_sha256 is the checksum of the file used for the reported results (not checked by the code).
+  lm22_path: "{S}/LM22.txt"
+  lm22_sha256: 8b1b4bb21fffcb10d25ecb6df9aafa3a24b527c35130b9d65e9341a6287cd36c
+  # Seed of the subset draw, and set again before each method (CIBERSORT's permutations use random numbers).
+  seed: 20261119
+  # TIMER needs a cancer type; "sarc" is used; there is no right value for healthy blood.
+  timer_cancer: sarc
+  # Library-preparation enzyme: Nextera transposase before May 2023, TDE1 after (024-rna_seq page). The PC1 step lies
+  # between batch 20230508 and 20230524, so 20230524 is the first TDE1 batch.
+  tde1_first_batch: "20230524"
+  xcell_fixed:
+    # Mode regress: every 12th kept person; must reproduce the earlier xCell run's Spearman with CIBERSORT
+    # (monocytes / CD8 T / NK) within the tolerance (xcell_fixed.R, 2026-12-16).
+    regress_step: 12
+    regress_rho: [0.90, 0.41, 0.06]
+    regress_tolerance: 0.006
+    # Mode cohort: the people of the M0/M1/M2 runs (xcell_fixed.R and xcell_fixed_check.py).
+    cohort_n_people: 1797
+    # xcell_fixed_check.py, rules fixed BEFORE the run (2026-12-16): check name -> xCell column.
+    check_cells: {"monocytes": "Monocytes", "CD8": "CD8+ T-cells", "CD4 naive": "CD4+ naive T-cells", "NK": "NK cells"}
+    # C3 age/sex tests: [check name, term, expected sign].
+    check_tests: [["CD8", "age10", "-"], ["CD4 naive", "age10", "-"], ["CD4 naive", "female", "+"],
+                  ["NK", "age10", "+"], ["NK", "female", "-"]]
+    # C1: Spearman of xCell monocytes with CIBERSORT monocytes >= 0.4 -> PASS.
+    check_min_rho_monocytes: 0.4
+    # C4: bootstrap of Cohen's d (95 % CI), seed 0 (as in deconvolution_validation).
+    check_n_boot: 2000
+    check_boot_seed: 0
+
+# Immune repertoire (TRUST4) and HERV pilot; values as in the earlier analysis.
+repertoire_herv:
+  threads: 2                 # the machine has 4 cores and another step may be running
+  # Files inside the analysis image: $CGM_RESOURCES = /opt/cgm/resources
+  trust4_fasta: /opt/cgm/resources/trust4/hg38_bcrtcr.fa
+  trust4_imgt: "/opt/cgm/resources/trust4/human_IMGT+C.fa"
+  # Fixed 2026-11-19, before any run: a chain is usable for diversity only if >= 80 % of the pilot people
+  # have >= 30 clonotypes with a complete CDR3 of that chain
+  trust4_min_complete: 30
+  trust4_min_share: 0.8
+
+# Summary and composition figures. Values as in the earlier analysis; styling (colours, sizes, axis limits) stays in the scripts.
+figures:
+  # Genes of the feasibility checks (shown in the question-4 panel); same as qc.biology_genes
+  biology_genes: [TXNIP, S100A8, S100A9, S100A12, CD14, FCGR3A, LYZ, ITGB2, NFKBIA, IL1B, RELA, IRF7,
+                  TLR4, TLR2, SHC1, NLRP3, SLC2A1, HIF1A, TNF, IL6, CCL2]
+  # Dotted line "robust: median >= 10" in the question-4 panel; same as qc.robust_median
+  robust_median: 10
+  # Bins of the sequencing-depth histogram (printed exactly and drawn)
+  depth_hist_bins: 60
+  # Nextera transposase before May 2023, TDE1 after (024-rna_seq page);
+  # the PC1 step lies between batch 20230508 and 20230524, so 20230524 is the first TDE1 batch.
+  tde1_first_batch: "20230524"
+  # Age groups "<50" and ">=50" in the composition-by-sex-and-age figure
+  age_group_cut: 50
+  # PCA on the most variable genes (log2 of normalised counts)
+  n_top_genes: 2000
+  # Measured monocyte share binned in deciles per cDNA library
+  n_deciles: 10
+  # Columns of the deconvolution tables that are fit statistics, not cell types
+  not_cell: "fit|rmse|corr|p.?value|^nu$|^r$"
+  # Cell types whose names match a group pattern but are excluded from every group
+  group_exclude: dendritic
+  # LM22 groups shown by sex and age group (regular expressions on LM22 cell-type names)
+  sex_age_groups: {"CD8 T": "T cells CD8", "CD4 T naive": "T cells CD4 naive", "CD4 T memory": "T cells CD4 memory",
+                   "NK": "^NK", "B": "^B cells", "Monocytes": "^Monocytes"}
+  # Monocyte and lymphocyte groups per method, for the monocyte share monocytes / (monocytes + lymphocytes)
+  monocyte_share:
+    LM22: {monocytes: "^Monocytes", lymphocytes: "^T cells|^NK|^B cells|^Plasma cells"}
+    ABIS: {monocytes: "^Monocyte", lymphocytes: "^T cell|^MAIT|^NK|^B cell|^Plasmablast"}
+  # Matched cell-type groups for the LM22 vs ABIS agreement matrix (same order in both)
+  agreement_groups:
+    LM22: {"Monocytes": "^Monocytes", "NK": "^NK", "B": "^B cells|^Plasma", "CD8 T": "T cells CD8", "CD4 T": "T cells CD4"}
+    ABIS: {"Monocytes": "^Monocyte", "NK": "^NK", "B": "^B cell|^Plasmablast", "CD8 T": "T cell CD8", "CD4 T": "T cell CD4"}
+
+# Checks of the deconvolution against blood counts, age and sex, and library chemistry.
+# Values as in the earlier analysis, with reasons and dates.
+deconvolution_validation:
+  # Library-preparation enzyme: Nextera transposase before May 2023, TDE1 after (024-rna_seq page).
+  # The PC1 step lies between batch 20230508 and 20230524, so 20230524 is the first TDE1 batch.
+  # Batch names are text: keep the quotes.
+  tde1_first_batch: "20230524"
+  # Local time of the blood draw.
+  timezone: Asia/Jerusalem
+  # Blood-count fields of 016-blood_tests (knowledgebase.pheno.ai/datasets/016-blood_tests.html, 2026-11-16).
+  lymphocytes_pct: "bt__lymphocytes_%_float_value"
+  monocytes_pct: "bt__monocytes_%_float_value"
+  neutrophils_pct: "bt__neutrophils_%_float_value"
+  # Use the test nearest to the RNA blood draw, if within this many days. HPP asks participants to
+  # upload CBC with differential from the last 3 months, hence 90. Chosen before seeing the data.
+  cbc_window_days: 90
+  # Second, wider window printed for comparison only.
+  cbc_wide_days: 365
+  # Spearman rho of a measured count vs an RNA score is computed only with more than this many people.
+  min_n_spearman: 10
+  # Marker genes for rough cell-type scores (same as expression.cell_score_genes).
+  cell_score_genes:
+    "T cells": [CD3E, CD3D, CD2, IL7R]
+    "NK cells": [NKG7, GNLY, PRF1, KLRD1]
+    "monocytes": [CD14, LYZ, S100A8, FCN1]
+    "B cells": [MS4A1, CD79A, CD19]
+    "platelets": [PPBP, PF4, GP9]
+  # Cell-type groups for comparisons, matched by regular expression on the method's cell-type names
+  # (LM22: "Monocytes", "B cells naive"; ABIS: "Monocyte conventional", "B cell naive").
+  # B: not ^Plasma, because ABIS has "Plasmacytoid dendritic cell".
+  cell_groups:
+    monocytes: '^Monocyte'
+    NK: '^NK'
+    B: '^B |^Plasma cells'
+    T: '^T |^T cells|^MAIT'
+    neutrophils: '^Neutrophil'
+  # Bootstrap of Cohen's d: resamples and seed (seed 0 fixed 2026-11-16).
+  n_boot: 2000
+  seed: 0
+  # 002-anthropometrics field used as BMI (checked 2026-11-16).
+  bmi_field: bmi
+  # Age/sex positive control, fixed BEFORE running:
+  # name: [ABIS regex, LM22 regex (null = none), expected age sign, expected female-minus-male sign ("" = not scored)]
+  cells:
+    "CD8 naive": ['CD8.*naive', null, "-", ""]
+    "CD8 all": ['CD8', 'CD8', "-", ""]
+    "CD4 naive": ['CD4.*naive', 'CD4 naive', "-", "+"]
+    "NK": ['^NK', '^NK', "+", "-"]
+    "monocytes": ['^Monocyte', '^Monocytes', "", ""]
+    "B": ['^B ', '^B ', "", ""]
+    "plasma": ['^Plasma ?(cell|blast)', '^Plasma cells', "", ""]
+  # PASS for a method in the positive control: at least this many scored tests on the expected side.
+  pass_min_expected: 4
+  # Age split for the descriptive monocyte rows (Bongen 2019: male higher mainly < 50).
+  age_split: 50
+  # Gene panels of the composition check, written before running.
+  neutrophil_genes: [FCGR3B, CXCR2, CSF3R, MME]
+  monocyte_genes: [CD14, LYZ, FCN1, S100A8, S100A9, VCAN]
+  bmi_genes: [SOCS3, CISH, PIM1, SOCS2, ABCG1, MYLIP]
+  # Red cells, neutrophils, eosinophils, platelets (same as qc.purity_genes).
+  purity_genes: [HBD, AHSP, DEFA3, CLC, PPBP]
+  # Purity gene compared with the neutrophil panel.
+  neutrophil_purity_gene: DEFA3
+  # A panel score needs at least this many of its genes (asserted).
+  min_panel_genes: 2
+  # Benjamini-Hochberg cut for counting genes or cell types.
+  fdr: 0.05
+  # Genes printed at each end of the BMI ranking.
+  n_top: 12
+  # LM22 monocyte columns start with this.
+  lm22_monocyte_prefix: Monocytes
+  # Rows per chunk when reading the unfiltered counts for genes missing from the filtered matrix (memory only).
+  raw_chunk_rows: 5000
+  # IOBR age/sex rule: at most this many scored tests not on the expected side (fixed 2026-11-20).
+  max_not_expected: 1
+  # The IOBR tables checked (xcell, timer, estimate, ips removed 2026-12-17).
+  iobr_tables: [cibersort, cibersort_abs, quantiseq, epic, mcpcounter]
+  # IOBR age/sex check: kind and cell groups per method (regular expressions on the column names without the method suffix).
+  iobr_methods:
+    cibersort: &fraction
+      kind: fraction
+      groups: {monocytes: '^Monocytes', T: '^T_?cells|^Tregs|^CD[48]_T', B: '^B_?cells|^Plasma', NK: '^NK_?cells',
+               CD8: 'CD8', "CD4 naive": 'CD4_naive'}
+    cibersort_abs: *fraction
+    quantiseq: *fraction
+    epic: *fraction
+    mcpcounter:
+      kind: score
+      groups: {monocytes: '^Monocytic', CD8: '^CD8', NK: '^NK'}
+  # IOBR age/sex check: [cell group, term, expected sign] (same tests as the positive control).
+  immunology_tests: [["CD8", "age10", "-"], ["CD4 naive", "age10", "-"], ["CD4 naive", "female", "+"],
+                     ["NK", "age10", "+"], ["NK", "female", "-"]]
+  # Attachment check: columns for monocytes, CD8 T cells, NK cells per method.
+  cell_columns:
+    cibersort: ['^Monocytes', 'CD8', '^NK_?cells']
+    cibersort_abs: ['^Monocytes', 'CD8', '^NK_?cells']
+    quantiseq: ['^Monocytes', 'CD8', '^NK_?cells']
+    epic: ['^Monocytes', 'CD8', '^NK_?cells']
+    mcpcounter: ['^Monocytic', '^CD8', '^NK']
+  # Attachment check, fixed before the run: some |rho| >= attached_rho -> attached; all < unclear_rho -> cannot rule out wrong people.
+  attached_rho: 0.15
+  unclear_rho: 0.08
+  # Attachment check: absolute difference of a fraction counted as large.
+  large_difference: 0.05
+  # Chemistry check: methods that passed the age/sex check; fit-quality columns dropped; |d| cuts counted.
+  methods: [cibersort, quantiseq, epic, mcpcounter]
+  fit_columns: [P-value, Correlation, RMSE]
+  large_d: 0.5
+  small_d: 0.2
+  # Attached-cells check: cell-type columns end with this; a type is tested if non-zero in >= min_nonzero people; rows printed.
+  column_suffix: _CIBERSORT
+  min_nonzero: 50
+  n_show: 6
+
+cgm_phenotype:
+  cohort:
+    baseline_stage: "00_00_visit"          # research_stage of the baseline CGM visit
+    batch_column_regex: "^batch|cdna_library_change"
+    small_level: [20, 10]                  # report batches with fewer people than these
+    max_levels_listed: 4
+    top_batches: 5
+    level_quantile: 0.25                   # printed lower quartile of people per batch
+  curve:
+    minutes: [0, 180, 15]                  # start, stop, step of the post-dinner curve (13 points)
+    baseline_column: meal_pre_0015         # pre-dinner glucose
+    iauc_end_min: 120                      # iAUC over 0-120 min, late mean over 120-180 min
+  icc:
+    columns: [iauc_0_120, late_120_180, delta_0100]
+    n_boot: 1000                           # person bootstrap
+    seed: 20261210
+    ci_percentiles: [2.5, 97.5]
+  dinner_covariates:
+    nutrients: [carbohydrate_g, lipid_g, protein_g, dietary_fiber_g]
+    winsor_quantile: 0.99                  # nutrients capped at their 99th percentile before z-scoring
+    kcal_rel_tol: 0.01                     # items-sum kcal vs meal kcal agreement check
+    kcal_abs_tol: 1.0e-6
+    atwater: [[carbohydrate_g, 4], [lipid_g, 9], [protein_g, 4]]     # kcal per gram (Atwater check)
+    ratio_quantiles: [0.05, 0.25, 0.5, 0.75, 0.95]
+    implausible_above: [[carbohydrate_g, 500], [protein_g, 300], [lipid_g, 300], [calories_kcal, 3000]]
+    check_quantile: 0.99
+  mixed_model:                             # lme4 rules (R)
+    outcome_prefix: delta_                 # 13 curve points ...
+    scalar_outcomes: [iauc_0_120, late_120_180]   # ... plus the two scalar outcomes
+    covariate_prefix: z_                   # z-scored dinner covariates written by cgm_dinner_covariates
+  record:
+    min_points: 500                        # records with fewer valid points are dropped
+    min_half_points: 200                   # a half (even/odd days) with fewer points gets NaN features
+    min_night_points: 20
+    night_hours: [0, 6]
+    range_mgdl: [70, 140]                  # time in range 70-140; above 140
+    percentiles: [5, 95]
+  record_vs_cibersort:
+    cell_suffix: _CIBERSORT
+    max_zero_share: 0.9                    # cell types with more zeros are not tested
+    fdr_levels: [0.05, 0.10]
+    top_rows: 8                            # strongest pairs printed
+
+# Cross-validated prediction of the post-dinner glucose curve; values as in the runs of 2026-12-10.
+prediction:
+  fold_seed: 20261208              # seed of the co-author's analysis; R fui seed = seed + fold
+  folds: 5                         # person folds
+  fold_numbers: {f1: 1, f2: 2, f3: 3, f4: 4, f5: 5}   # the fold run by rule prediction_cv_<model>_f<k>
+  families: {m0: M0, m1: M1, m2: M2}   # the model run by rules prediction_*_m0|m1|m2 (M0 alone; M0 + M1; M0 + M2)
+  fold_attempts: 128               # assign_folds tries seeds seed .. seed+127 until every fold is estimable
+  bootstrap_seed: 20261209         # as in the co-author's analysis
+  bootstrap_resamples: 1000        # as in the co-author's analysis
+  ci_quantiles: [0.025, 0.975]     # 95% percentile interval
+  scaling_tol: 1.0e-9              # check_fold: R's training mean/sd vs recomputed from the training rows (absolute)
+  predictor_tol: 1.0e-9            # M1 log ratio / M2 lymphocytes_sum in the table vs recomputed from the fractions
+  baseline_visit: "00_00_visit"    # build_table: people must have CGM rows of this research_stage (baseline visit)
+  expected_table: {people: 1797, dinners: 9833}   # asserted size of the model table (2026-12-16); null = skip
+  real_table:                      # write_inputs: fold sizes asserted when the table has exactly this size (runs of 2026-12-10)
+    people: 1797
+    dinners: 9833
+    fold_people: [360, 359, 359, 359, 360]
+    fold_dinners: [2005, 1941, 2000, 1995, 1892]
+  mono_lymph:                      # column names lower-cased, non-alphanumerics removed, "_CIBERSORT" cut
+    monocytes_name: monocytes
+    lymph_name_regex: "(bcells|plasmacells|tcells|nkcells)"
+    n_lymph_columns: 12            # 2 B + 1 plasma + 7 T + 2 NK (LM22)
+  predictors:                      # M1 / M2 predictors
+    monocytes_column: Monocytes_CIBERSORT
+    lymph_pattern: "(B_cells|Plasma_cells|T_cells|NK_cells).*_CIBERSORT"   # 2 B + 1 plasma + 7 T + 2 NK = 12 columns
+    n_lymph_columns: 12
+    log_ratio_column: log_ratio_mono_lymph        # M1
+    cd4_share_column: cd4_memory_share_lymph      # M2
+    cd4_memory_columns: [T_cells_CD4_memory_resting_CIBERSORT, T_cells_CD4_memory_activated_CIBERSORT]
+
+# Section coexpression: of config/config.yaml (module coexpression: WGCNA modules of PBMC expression).
+# Values as in the co-author's earlier analysis unless said otherwise.
+# The prediction rules of this module also read prediction.fold_seed, prediction.folds, prediction.real_table,
+# prediction.bootstrap_seed, prediction.bootstrap_resamples, prediction.ci_quantiles, prediction.scaling_tol.
+coexpression:
+  inputs:                                # batch removal before the network
+    protected_categorical: [research_stage]  # biology kept through the batch removal (constant in our baseline cohort: omitted)
+    protected_numeric: []                # none protected in the earlier analysis
+    design_qr_tolerance: 1.0e-7          # rank tolerance of the batch + protected design
+    max_design_condition_number: 1.0e+8  # stop if the design is worse conditioned than this
+  network:                               # also used by the single-block network, which changes only max_block_size
+    network_type: signed                 # the code is written for signed networks only
+    r_threads: 2                         # WGCNA threads, as in the earlier analysis
+    network_seed: 20261205               # blockwiseModules / projectiveKMeans seed
+    max_p_outliers: 0.05                 # biweight midcorrelation: at most 5 % of people treated as outliers
+    soft_threshold_powers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 16, 18, 20, 22, 24]   # powers scanned
+    soft_threshold_block_size: 1000      # pickSoftThreshold block size (memory only)
+    soft_threshold_r2: 0.80              # signed scale-free fit R2 a power must reach
+    soft_threshold_min_connectivity: 5.0 # ... with mean connectivity at least this
+    fallback_power: 12                   # WGCNA FAQ signed-network power (> 40 samples) if no power passes
+    min_module_size: 30                  # smallest module
+    deep_split: 2                        # dynamic tree cut sensitivity
+    merge_cut_height: 0.15               # merge modules whose eigengenes correlate above 0.85
+    max_block_size: 4000                 # genes per block of the blockwise network (memory bound)
+  stability:                             # the single-block comparison reuses these subsets, seeds and settings
+    validation_seed: 20261206            # base seed: participant subsample k uses validation_seed + k
+    batch_fold_seed_offset: 10000        # batch fold k: validation_seed + 10000 + k
+    alternate_seed_offset: 30000         # alternate-block rebuild k: validation_seed + 30000 + k
+    coherence_seed_offset: 60000         # gene sample of module m for coherence: validation_seed + 60000 + m
+    participant_resamples: 10            # rebuilds on participant subsamples
+    participant_fraction: 0.80           # share of each batch's people in a subsample
+    batch_folds: 5                       # whole-batch folds
+    preservation_permutations: 100       # modulePreservation permutations per fold
+    preservation_max_module_size: 1000   # modulePreservation caps larger modules at this many genes
+    preservation_max_gold_module_size: 1000
+    validation_min_train_samples: 30     # stop if a training set is smaller
+    validation_min_test_samples: 20      # stop if a held-out fold is smaller
+    within_batch_min_samples: 20         # within-batch coherence only for batches at least this large
+    coherence_max_genes_per_module: 1000 # coherence on at most this many genes of a module (random, seeded)
+  alternate_block_rebuilds:              # rebuilds with an alternate gene-block seed
+    blockwise: 1
+    single_block: 0                      # one block: nothing to vary
+  columns:                               # module-label column of each reference network's gene table
+    blockwise: batch_adjusted_module
+    single_block: module
+  alternate_run: alternate_blocks_01     # the rebuild the single-block network is compared with
+  freeze:                                # HAND-REVIEW DECISIONS, not computed: set after reading the module review
+    # (stability, preservation, quality associations). The earlier analysis had different modules, so these must be
+    # decided again on module_registry inputs; the freeze stops while null.
+    exploratory_identity_modules: null   # modules left out of the sensitivity model (composition-sensitive identity)
+    quality_review_modules: null         # modules flagged for RNA-quality review (flag only)
+  annotation:                            # GO enrichment of the frozen modules
+    go_minimum_term_size: 10             # GO BP terms tested: size in the universe between these
+    go_maximum_term_size: 500
+  prediction:
+    model: M1                            # family name in the R fold script: M0 plus the eigengenes
+
+# Transcription-factor activity (DoRothEA + VIPER) and its nested prediction. Values as in the co-author's earlier
+# analysis; seeds and thresholds were fixed before these steps ran.
+tf_activity:
+  # --- regulon and activity ---
+  confidence_levels: [A, B, C]     # DoRothEA interactions of confidence A-C only (A = best curated evidence)
+  min_targets: 25                  # a TF is scored only with >= 25 usable targets; also VIPER minsize
+  minimum_gene_sd: 1.0e-8          # a gene with SD <= this (either variant) leaves the scoring background;
+                                   # also the "constant activity" / "variable regulator" cut in the diagnostics
+  low_coverage_fraction: 0.5       # a scored TF with < 50% of its targets usable is flagged for review (not excluded)
+  sample_chunk_size: 128           # samples per VIPER call (memory only; scaling is never refitted per chunk)
+  diagnostic_pcs: 5                # descriptive PCA of the activities keeps up to 5 components
+  # --- nested prediction ---
+  variants: [batch_adjusted, original]   # primary = activities from batch-adjusted expression; original = sensitivity
+  inner_folds: 3                   # participant folds inside each outer training set, stratified by batch and sex
+  inner_seed: 20261209             # generator seed = inner_seed + 1000 * outer fold + attempt
+  inner_fold_attempts: 128         # tries attempts 0..127 until every inner split is estimable
+  component_grid: [0, 5, 10, 20]   # numbers of activity principal components compared; 0 = the baseline model
+  tie_tol: 1.0e-10                 # inner MSE within tie_tol * max(1, min) of the minimum counts as a tie
+  pca_rank_tol: 1.0e-8             # R: stop if the last needed component's SD <= pca_rank_tol * first SD
+  pointwise_tol: 2.0e-3            # R: fastFMM unsmoothed betas vs pointwise lmer betas (relative to max(1, |beta|))
+  scalar_tol: 1.0e-10              # R: lmer predict() vs X %*% fixef (fixed effects only)
+  singular_tol: 1.0e-4             # R: lme4::isSingular tolerance, recorded in the fit diagnostics
+  bootstrap_seed: 20261209         # same value as prediction.bootstrap_seed
+  bootstrap_resamples: 1000        # paired participant resamples, no refitting
+  ci_quantiles: [0.025, 0.975]     # 95% percentile interval
+  reproduction: {rtol: 1.0e-8, atol: 1.0e-6}   # refitted baseline must reproduce the prediction baseline forecasts
+  outer_numbers: {o1: 1, o2: 2, o3: 3, o4: 4, o5: 5}   # the outer fold run by rule tf_activity_nested_o<k>_*
+  inner_numbers: {i1: 1, i2: 2, i3: 3, final: 0}       # the inner fold of that rule; 0 = the final outer-training fit

@@ -1,0 +1,49 @@
+# Module ingest: loading from the HPP data (pheno_utils, env pheno). Outputs in {results}/ingest/.
+rules:
+  - name: ingest_samples
+    module: ingest
+    script: scripts/ingest/samples.py
+    env: pheno
+    output: {samples: "{results}/ingest/samples.csv", counts: "{results}/ingest/counts.csv"}
+    params: {key: ingest.key, baseline: ingest.baseline, sex_coding: ingest.sex_coding}
+
+  - name: ingest_raw_counts
+    module: ingest
+    script: scripts/ingest/raw_counts.py
+    env: pheno
+    input: {analysable: "{results}/qc/analysable.csv"}
+    output: {raw_counts: "{results}/ingest/raw_counts.csv.gz"}
+    params: {key: ingest.key, spikein_regex: ingest.spikein_regex}
+
+  - name: ingest_genetics
+    module: ingest
+    script: scripts/ingest/genetics.py
+    env: pheno
+    input: {analysable: "{results}/qc/analysable.csv"}
+    output: {genetics: "{results}/ingest/genetics.csv"}
+    params: {dna_fields: ingest.dna_fields}
+
+  - name: ingest_blood_tests
+    module: ingest
+    script: scripts/ingest/blood_tests.py
+    env: pheno
+    input: {analysable: "{results}/qc/analysable.csv"}
+    output: {blood_tests: "{results}/ingest/blood_tests.csv"}
+    params: {cbc_fields: ingest.cbc_fields}
+
+  - name: ingest_anthropometrics
+    module: ingest
+    script: scripts/ingest/anthropometrics.py
+    env: pheno
+    input: {analysable: "{results}/qc/analysable.csv"}
+    output: {anthro: "{results}/ingest/anthro.csv"}
+    params: {anthro_fields: ingest.anthro_fields, baseline: ingest.baseline}
+
+  - name: ingest_pilot_paths
+    module: ingest
+    script: scripts/ingest/pilot_paths.py
+    env: pheno
+    input: {analysable: "{results}/qc/analysable.csv", keep: "{results}/expression/keep.csv"}
+    output: {pilot_paths: "{results}/ingest/pilot_paths.csv"}
+    params: {key: ingest.key, tde1_first_batch: ingest.tde1_first_batch, pilot_per_group: ingest.pilot_per_group,
+             pilot_seed: ingest.pilot_seed, file_fields: ingest.file_fields}

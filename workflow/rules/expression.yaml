@@ -1,0 +1,79 @@
+# Module expression: gene matrix, DESeq2 normalisation and PCA, sample exclusion and batch check.
+# Normalisation and PCA run twice: on all analysable people and on the kept people.
+rules:
+  - name: expression_matrix
+    module: expression
+    script: scripts/expression/matrix.py
+    env: analysis
+    input:
+      raw_counts: "{results}/ingest/raw_counts.csv.gz"
+      analysable: "{results}/qc/analysable.csv"
+    output:
+      counts: "{results}/expression/counts.csv.gz"
+    params:
+      min_count: expression.min_count
+      min_fraction: expression.min_fraction
+      marker_genes: expression.marker_genes
+
+  - name: expression_pca_all
+    module: expression
+    script: scripts/expression/normalise_pca.py
+    env: analysis
+    input:
+      counts: "{results}/expression/counts.csv.gz"
+      analysable: "{results}/qc/analysable.csv"
+    output:
+      size_factors: "{results}/expression/size_factors.csv"
+      pcs: "{results}/expression/pcs.csv"
+      pc_drivers: "{results}/expression/pc_drivers.csv"
+      fig_size_factors: "{results}/figures/expression/size_factors.png"
+      fig_pca: "{results}/figures/expression/pca.png"
+      fig_pc_drivers: "{results}/figures/expression/pc_drivers.png"
+    params:
+      n_top_genes: expression.n_top_genes
+      n_pcs: expression.n_pcs
+      marker_genes: expression.marker_genes
+      timezone: expression.timezone
+
+  - name: expression_clean_batch
+    module: expression
+    script: scripts/expression/clean_batch.py
+    env: analysis
+    input:
+      sex_check: "{results}/qc/sex_check.csv"
+      analysable: "{results}/qc/analysable.csv"
+      baseline_qc: "{results}/qc/baseline_qc.csv"
+      counts: "{results}/expression/counts.csv.gz"
+      pcs: "{results}/expression/pcs.csv"
+      size_factors: "{results}/expression/size_factors.csv"
+    output:
+      keep: "{results}/expression/keep.csv"
+      batches: "{results}/expression/batches.csv"
+      fig_batch_check: "{results}/figures/expression/batch_check.png"
+    params:
+      mixture_xist_log2: expression.mixture_xist_log2
+      mixture_y_log2: expression.mixture_y_log2
+      excluded_groups: expression.excluded_groups
+      cell_score_genes: expression.cell_score_genes
+      timezone: expression.timezone
+
+  - name: expression_pca_kept
+    module: expression
+    script: scripts/expression/normalise_pca.py
+    env: analysis
+    input:
+      counts: "{results}/expression/counts.csv.gz"
+      analysable: "{results}/qc/analysable.csv"
+      keep: "{results}/expression/keep.csv"
+    output:
+      size_factors: "{results}/expression/size_factors_kept.csv"
+      pcs: "{results}/expression/pcs_kept.csv"
+      pc_drivers: "{results}/expression/pc_drivers_kept.csv"
+      fig_size_factors: "{results}/figures/expression/size_factors_kept.png"
+      fig_pca: "{results}/figures/expression/pca_kept.png"
+      fig_pc_drivers: "{results}/figures/expression/pc_drivers_kept.png"
+    params:
+      n_top_genes: expression.n_top_genes
+      n_pcs: expression.n_pcs
+      marker_genes: expression.marker_genes
+      timezone: expression.timezone

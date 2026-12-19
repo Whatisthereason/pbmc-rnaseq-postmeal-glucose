@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+# outputs and logs of a run, if paths.results points inside the repository
+data/
+# the CIBERSORT LM22 signature matrix is not redistributed
+LM22.txt
+# container build outputs (see containers/build.sh)
+containers/dist/
+containers/logs/
+containers/build_tmp/
+*.tar.gz
+.pixi/

@@ -1,0 +1,14 @@
+# Toy config for tests/workflow/test_run.py; the test sets paths.base to its temporary folder.
+paths:
+  base: SET_BY_TEST
+  studies: "{base}/studies"
+  S: "{studies}/rna-seq"
+  results: "{S}/results"
+  data: "{studies}/data"
+  ext: "{base}/external"
+toy:
+  factor: 2
+  opts: {k: 3}
+  tags: [x, y, z]
+envs:
+  local: ["{interpreter}", "{script}", "{json}"]

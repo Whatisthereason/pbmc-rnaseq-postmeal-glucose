@@ -1,0 +1,247 @@
+# Module coexpression: WGCNA co-expression modules of PBMC expression, their stability and preservation, the frozen
+# single-block reference with its GO annotation, and whether module eigengenes add to the glucose-curve prediction.
+# As in the co-author's earlier analysis, adapted to our expression matrix.
+rules:
+  - name: coexpression_inputs                # batch removal and input checks
+    module: coexpression
+    script: scripts/coexpression/inputs.R
+    env: analysis
+    input: {counts: "{results}/expression/counts.csv.gz", size_factors: "{results}/expression/size_factors_kept.csv",
+            keep: "{results}/expression/keep.csv", analysable: "{results}/qc/analysable.csv"}
+    output: {expression: "{results}/coexpression/expression_log.csv.gz", adjusted: "{results}/coexpression/expression_adjusted.csv.gz",
+             gene_qc: "{results}/coexpression/gene_qc.csv", sample_qc: "{results}/coexpression/sample_qc.csv"}
+    params: {protected_categorical: coexpression.inputs.protected_categorical, protected_numeric: coexpression.inputs.protected_numeric,
+             design_qr_tolerance: coexpression.inputs.design_qr_tolerance,
+             max_design_condition_number: coexpression.inputs.max_design_condition_number}
+
+  - name: coexpression_network               # blockwise networks, both expression variants
+    module: coexpression
+    script: scripts/coexpression/network.R
+    env: analysis
+    input: {expression: "{results}/coexpression/expression_log.csv.gz", adjusted: "{results}/coexpression/expression_adjusted.csv.gz",
+            gene_qc: "{results}/coexpression/gene_qc.csv", sample_qc: "{results}/coexpression/sample_qc.csv"}
+    output: {soft_threshold_fit: "{results}/coexpression/soft_threshold_fit.csv", power: "{results}/coexpression/power.csv", gene_modules: "{results}/coexpression/gene_modules.csv",
+             eigengenes_original: "{results}/coexpression/eigengenes_original.csv", eigengenes_adjusted: "{results}/coexpression/eigengenes_adjusted.csv",
+             module_sizes: "{results}/coexpression/module_sizes.csv", fig_soft_threshold: "{results}/figures/coexpression/soft_threshold.png"}
+    params: {network: coexpression.network}
+
+  - name: coexpression_variant_comparison    # module agreement between the two variants
+    module: coexpression
+    script: scripts/coexpression/variant_comparison.R
+    env: analysis
+    input: {gene_modules: "{results}/coexpression/gene_modules.csv"}
+    output: {overlaps: "{results}/coexpression/variant_overlaps.csv", matches: "{results}/coexpression/variant_matches.csv", ari: "{results}/coexpression/variant_ari.csv"}
+
+  - name: coexpression_stability_blockwise    # stability and preservation of the blockwise modules
+    module: coexpression
+    script: scripts/coexpression/stability.R
+    env: analysis
+    input: {expression: "{results}/coexpression/expression_log.csv.gz", adjusted: "{results}/coexpression/expression_adjusted.csv.gz",
+            analysable: "{results}/qc/analysable.csv", reference: "{results}/coexpression/gene_modules.csv", power: "{results}/coexpression/power.csv"}
+    output: {batch_folds: "{results}/coexpression/stability_blockwise/batch_folds.csv", membership: "{results}/coexpression/stability_blockwise/sample_membership.csv", runs: "{results}/coexpression/stability_blockwise/network_runs.csv",
+             matches: "{results}/coexpression/stability_blockwise/module_matches.csv", resampled_modules: "{results}/coexpression/stability_blockwise/resampled_gene_modules.csv",
+             preservation: "{results}/coexpression/stability_blockwise/preservation.csv", preservation_status: "{results}/coexpression/stability_blockwise/preservation_status.csv",
+             preservation_gene_qc: "{results}/coexpression/stability_blockwise/preservation_gene_qc.csv", module_summary: "{results}/coexpression/stability_blockwise/module_summary.csv",
+             coherence: "{results}/coexpression/stability_blockwise/within_batch_coherence.csv", fig_stability: "{results}/figures/coexpression/stability_blockwise.png"}
+    params: {network: coexpression.network, stability: coexpression.stability, reference_column: coexpression.columns.blockwise,
+             alternate_block_rebuilds: coexpression.alternate_block_rebuilds.blockwise}
+
+  - name: coexpression_single_block          # the same network in one block
+    module: coexpression
+    script: scripts/coexpression/single_block.R
+    env: analysis
+    input: {adjusted: "{results}/coexpression/expression_adjusted.csv.gz", power: "{results}/coexpression/power.csv"}
+    output: {gene_modules: "{results}/coexpression/single_block_gene_modules.csv", eigengenes: "{results}/coexpression/single_block_eigengenes.csv",
+             module_sizes: "{results}/coexpression/single_block_module_sizes.csv", fig_dendrogram: "{results}/figures/coexpression/single_block_dendrogram.png"}
+    params: {network: coexpression.network}
+
+  - name: coexpression_single_block_comparison   # single-block vs blockwise modules
+    module: coexpression
+    script: scripts/coexpression/single_block_comparison.py
+    env: analysis
+    input: {gene_modules: "{results}/coexpression/gene_modules.csv", single_block_modules: "{results}/coexpression/single_block_gene_modules.csv",
+            resampled_modules: "{results}/coexpression/stability_blockwise/resampled_gene_modules.csv",
+            eigengenes_blockwise: "{results}/coexpression/eigengenes_adjusted.csv", eigengenes_single_block: "{results}/coexpression/single_block_eigengenes.csv",
+            analysable: "{results}/qc/analysable.csv"}
+    output: {blockwise_transitions: "{results}/coexpression/single_block_vs_blockwise_transitions.csv",
+             blockwise_matches: "{results}/coexpression/single_block_vs_blockwise_matches.csv",
+             blockwise_composition: "{results}/coexpression/single_block_vs_blockwise_composition.csv",
+             alternate_transitions: "{results}/coexpression/single_block_vs_alternate_transitions.csv",
+             alternate_matches: "{results}/coexpression/single_block_vs_alternate_matches.csv",
+             alternate_composition: "{results}/coexpression/single_block_vs_alternate_composition.csv",
+             associations: "{results}/coexpression/single_block_module_associations.csv",
+             eigengene_comparison: "{results}/coexpression/single_block_vs_blockwise_eigengenes.csv"}
+    params: {alternate_run: coexpression.alternate_run}
+
+  - name: coexpression_stability_single_block    # stability and preservation of the single-block modules
+    module: coexpression
+    script: scripts/coexpression/stability.R
+    env: analysis
+    input: {expression: "{results}/coexpression/expression_log.csv.gz", adjusted: "{results}/coexpression/expression_adjusted.csv.gz",
+            analysable: "{results}/qc/analysable.csv", reference: "{results}/coexpression/single_block_gene_modules.csv", power: "{results}/coexpression/power.csv"}
+    output: {batch_folds: "{results}/coexpression/stability_single_block/batch_folds.csv", membership: "{results}/coexpression/stability_single_block/sample_membership.csv", runs: "{results}/coexpression/stability_single_block/network_runs.csv",
+             matches: "{results}/coexpression/stability_single_block/module_matches.csv", resampled_modules: "{results}/coexpression/stability_single_block/resampled_gene_modules.csv",
+             preservation: "{results}/coexpression/stability_single_block/preservation.csv", preservation_status: "{results}/coexpression/stability_single_block/preservation_status.csv",
+             preservation_gene_qc: "{results}/coexpression/stability_single_block/preservation_gene_qc.csv", module_summary: "{results}/coexpression/stability_single_block/module_summary.csv",
+             coherence: "{results}/coexpression/stability_single_block/within_batch_coherence.csv", fig_stability: "{results}/figures/coexpression/stability_single_block.png"}
+    params: {network: coexpression.network, stability: coexpression.stability, reference_column: coexpression.columns.single_block,
+             alternate_block_rebuilds: coexpression.alternate_block_rebuilds.single_block}
+
+  - name: coexpression_freeze                # frozen module registry and eigengenes
+    module: coexpression
+    script: scripts/coexpression/freeze.py
+    env: analysis
+    input: {gene_modules: "{results}/coexpression/single_block_gene_modules.csv", eigengenes: "{results}/coexpression/single_block_eigengenes.csv",
+            associations: "{results}/coexpression/single_block_module_associations.csv", module_summary: "{results}/coexpression/stability_single_block/module_summary.csv",
+            matches: "{results}/coexpression/stability_single_block/module_matches.csv", preservation: "{results}/coexpression/stability_single_block/preservation.csv",
+            preservation_status: "{results}/coexpression/stability_single_block/preservation_status.csv"}
+    output: {registry: "{results}/coexpression/module_registry.csv", frozen_gene_modules: "{results}/coexpression/frozen_gene_modules.csv",
+             predictors_primary: "{results}/coexpression/predictors_primary.csv", predictors_sensitivity: "{results}/coexpression/predictors_sensitivity.csv"}
+    params: {exploratory_identity_modules: coexpression.freeze.exploratory_identity_modules,
+             quality_review_modules: coexpression.freeze.quality_review_modules}
+
+  - name: coexpression_annotate              # GO annotation of the frozen modules
+    module: coexpression
+    script: scripts/coexpression/annotate.R
+    env: analysis
+    input: {frozen_gene_modules: "{results}/coexpression/frozen_gene_modules.csv"}
+    output: {gene_annotation: "{results}/coexpression/gene_annotation.csv", coverage: "{results}/coexpression/annotation_coverage.csv",
+             go_membership: "{results}/coexpression/go_bp_membership.csv.gz", enrichment: "{results}/coexpression/go_bp_enrichment.csv"}
+    params: {go_minimum_term_size: coexpression.annotation.go_minimum_term_size,
+             go_maximum_term_size: coexpression.annotation.go_maximum_term_size}
+
+  # ---- primary eigengenes: M0 vs M0 + eigengenes (M1); fold script and aggregation of module prediction, unchanged
+  - name: coexpression_cv_inputs_primary
+    module: coexpression
+    script: scripts/coexpression/cv_inputs.py
+    env: analysis
+    input: {table: "{results}/prediction/model_table.csv", table_provenance: "{results}/prediction/model_table_provenance.json",
+            folds: "{results}/prediction/folds.csv", predictors: "{results}/coexpression/predictors_primary.csv"}
+    output: &primary_cv_inputs
+      model_input: "{results}/coexpression/prediction_primary/model_input.csv"
+      participant_folds: "{results}/coexpression/prediction_primary/participant_folds.csv"
+      config: "{results}/coexpression/prediction_primary/config.json"
+      provenance: "{results}/coexpression/prediction_primary/provenance.json"
+    params: {seed: prediction.fold_seed, folds: prediction.folds, real_table: prediction.real_table}
+
+  - name: coexpression_cv_primary_f1
+    module: coexpression
+    script: scripts/prediction/cv_fold.R
+    env: analysis
+    input: {model_input: "{results}/coexpression/prediction_primary/model_input.csv", participant_folds: "{results}/coexpression/prediction_primary/participant_folds.csv", config: "{results}/coexpression/prediction_primary/config.json"}
+    output: &primary_f1
+      {pred_01: "{results}/coexpression/prediction_primary/fold_01_predictions.csv", pred_m1_01: "{results}/coexpression/prediction_primary/fold_01_predictions_m1.csv", null_01: "{results}/coexpression/prediction_primary/fold_01_null_reference.csv", scaling_01: "{results}/coexpression/prediction_primary/fold_01_scaling.csv", complete_01: "{results}/coexpression/prediction_primary/fold_01_r_complete.json", categorical_levels_01: "{results}/coexpression/prediction_primary/fold_01_categorical_levels.csv", fit_diagnostics_01: "{results}/coexpression/prediction_primary/fold_01_fit_diagnostics.csv", design_audit_01: "{results}/coexpression/prediction_primary/fold_01_design_audit.csv", warnings_01: "{results}/coexpression/prediction_primary/fold_01_warnings.csv", fixed_models_01: "{results}/coexpression/prediction_primary/fold_01_fixed_models.rds", session_info_01: "{results}/coexpression/prediction_primary/fold_01_R_sessionInfo.txt"}
+    params: {model: coexpression.prediction.model, fold: prediction.fold_numbers.f1}
+
+  - name: coexpression_cv_primary_f2
+    module: coexpression
+    script: scripts/prediction/cv_fold.R
+    env: analysis
+    input: {model_input: "{results}/coexpression/prediction_primary/model_input.csv", participant_folds: "{results}/coexpression/prediction_primary/participant_folds.csv", config: "{results}/coexpression/prediction_primary/config.json"}
+    output: &primary_f2
+      {pred_02: "{results}/coexpression/prediction_primary/fold_02_predictions.csv", pred_m1_02: "{results}/coexpression/prediction_primary/fold_02_predictions_m1.csv", null_02: "{results}/coexpression/prediction_primary/fold_02_null_reference.csv", scaling_02: "{results}/coexpression/prediction_primary/fold_02_scaling.csv", complete_02: "{results}/coexpression/prediction_primary/fold_02_r_complete.json", categorical_levels_02: "{results}/coexpression/prediction_primary/fold_02_categorical_levels.csv", fit_diagnostics_02: "{results}/coexpression/prediction_primary/fold_02_fit_diagnostics.csv", design_audit_02: "{results}/coexpression/prediction_primary/fold_02_design_audit.csv", warnings_02: "{results}/coexpression/prediction_primary/fold_02_warnings.csv", fixed_models_02: "{results}/coexpression/prediction_primary/fold_02_fixed_models.rds", session_info_02: "{results}/coexpression/prediction_primary/fold_02_R_sessionInfo.txt"}
+    params: {model: coexpression.prediction.model, fold: prediction.fold_numbers.f2}
+
+  - name: coexpression_cv_primary_f3
+    module: coexpression
+    script: scripts/prediction/cv_fold.R
+    env: analysis
+    input: {model_input: "{results}/coexpression/prediction_primary/model_input.csv", participant_folds: "{results}/coexpression/prediction_primary/participant_folds.csv", config: "{results}/coexpression/prediction_primary/config.json"}
+    output: &primary_f3
+      {pred_03: "{results}/coexpression/prediction_primary/fold_03_predictions.csv", pred_m1_03: "{results}/coexpression/prediction_primary/fold_03_predictions_m1.csv", null_03: "{results}/coexpression/prediction_primary/fold_03_null_reference.csv", scaling_03: "{results}/coexpression/prediction_primary/fold_03_scaling.csv", complete_03: "{results}/coexpression/prediction_primary/fold_03_r_complete.json", categorical_levels_03: "{results}/coexpression/prediction_primary/fold_03_categorical_levels.csv", fit_diagnostics_03: "{results}/coexpression/prediction_primary/fold_03_fit_diagnostics.csv", design_audit_03: "{results}/coexpression/prediction_primary/fold_03_design_audit.csv", warnings_03: "{results}/coexpression/prediction_primary/fold_03_warnings.csv", fixed_models_03: "{results}/coexpression/prediction_primary/fold_03_fixed_models.rds", session_info_03: "{results}/coexpression/prediction_primary/fold_03_R_sessionInfo.txt"}
+    params: {model: coexpression.prediction.model, fold: prediction.fold_numbers.f3}
+
+  - name: coexpression_cv_primary_f4
+    module: coexpression
+    script: scripts/prediction/cv_fold.R
+    env: analysis
+    input: {model_input: "{results}/coexpression/prediction_primary/model_input.csv", participant_folds: "{results}/coexpression/prediction_primary/participant_folds.csv", config: "{results}/coexpression/prediction_primary/config.json"}
+    output: &primary_f4
+      {pred_04: "{results}/coexpression/prediction_primary/fold_04_predictions.csv", pred_m1_04: "{results}/coexpression/prediction_primary/fold_04_predictions_m1.csv", null_04: "{results}/coexpression/prediction_primary/fold_04_null_reference.csv", scaling_04: "{results}/coexpression/prediction_primary/fold_04_scaling.csv", complete_04: "{results}/coexpression/prediction_primary/fold_04_r_complete.json", categorical_levels_04: "{results}/coexpression/prediction_primary/fold_04_categorical_levels.csv", fit_diagnostics_04: "{results}/coexpression/prediction_primary/fold_04_fit_diagnostics.csv", design_audit_04: "{results}/coexpression/prediction_primary/fold_04_design_audit.csv", warnings_04: "{results}/coexpression/prediction_primary/fold_04_warnings.csv", fixed_models_04: "{results}/coexpression/prediction_primary/fold_04_fixed_models.rds", session_info_04: "{results}/coexpression/prediction_primary/fold_04_R_sessionInfo.txt"}
+    params: {model: coexpression.prediction.model, fold: prediction.fold_numbers.f4}
+
+  - name: coexpression_cv_primary_f5
+    module: coexpression
+    script: scripts/prediction/cv_fold.R
+    env: analysis
+    input: {model_input: "{results}/coexpression/prediction_primary/model_input.csv", participant_folds: "{results}/coexpression/prediction_primary/participant_folds.csv", config: "{results}/coexpression/prediction_primary/config.json"}
+    output: &primary_f5
+      {pred_05: "{results}/coexpression/prediction_primary/fold_05_predictions.csv", pred_m1_05: "{results}/coexpression/prediction_primary/fold_05_predictions_m1.csv", null_05: "{results}/coexpression/prediction_primary/fold_05_null_reference.csv", scaling_05: "{results}/coexpression/prediction_primary/fold_05_scaling.csv", complete_05: "{results}/coexpression/prediction_primary/fold_05_r_complete.json", categorical_levels_05: "{results}/coexpression/prediction_primary/fold_05_categorical_levels.csv", fit_diagnostics_05: "{results}/coexpression/prediction_primary/fold_05_fit_diagnostics.csv", design_audit_05: "{results}/coexpression/prediction_primary/fold_05_design_audit.csv", warnings_05: "{results}/coexpression/prediction_primary/fold_05_warnings.csv", fixed_models_05: "{results}/coexpression/prediction_primary/fold_05_fixed_models.rds", session_info_05: "{results}/coexpression/prediction_primary/fold_05_R_sessionInfo.txt"}
+    params: {model: coexpression.prediction.model, fold: prediction.fold_numbers.f5}
+
+  - name: coexpression_aggregate_primary
+    module: coexpression
+    script: scripts/prediction/aggregate.py
+    env: analysis
+    input: {<<: [*primary_cv_inputs, *primary_f1, *primary_f2, *primary_f3, *primary_f4, *primary_f5]}
+    output: {summary_m0: "{results}/coexpression/prediction_primary/summary_m0.csv", summary_m1: "{results}/coexpression/prediction_primary/summary_m1.csv", delta_m1_vs_m0: "{results}/coexpression/prediction_primary/delta_m1_vs_m0.csv"}
+    params: {bootstrap_seed: prediction.bootstrap_seed, bootstrap_resamples: prediction.bootstrap_resamples,
+             ci_quantiles: prediction.ci_quantiles, scaling_tol: prediction.scaling_tol}
+
+  # ---- sensitivity eigengenes: M0 vs M0 + eigengenes (reduced sensitivity model); fold script and aggregation of module prediction, unchanged
+  - name: coexpression_cv_inputs_sensitivity
+    module: coexpression
+    script: scripts/coexpression/cv_inputs.py
+    env: analysis
+    input: {table: "{results}/prediction/model_table.csv", table_provenance: "{results}/prediction/model_table_provenance.json",
+            folds: "{results}/prediction/folds.csv", predictors: "{results}/coexpression/predictors_sensitivity.csv"}
+    output: &sensitivity_cv_inputs
+      model_input: "{results}/coexpression/prediction_sensitivity/model_input.csv"
+      participant_folds: "{results}/coexpression/prediction_sensitivity/participant_folds.csv"
+      config: "{results}/coexpression/prediction_sensitivity/config.json"
+      provenance: "{results}/coexpression/prediction_sensitivity/provenance.json"
+    params: {seed: prediction.fold_seed, folds: prediction.folds, real_table: prediction.real_table}
+
+  - name: coexpression_cv_sensitivity_f1
+    module: coexpression
+    script: scripts/prediction/cv_fold.R
+    env: analysis
+    input: {model_input: "{results}/coexpression/prediction_sensitivity/model_input.csv", participant_folds: "{results}/coexpression/prediction_sensitivity/participant_folds.csv", config: "{results}/coexpression/prediction_sensitivity/config.json"}
+    output: &sensitivity_f1
+      {pred_01: "{results}/coexpression/prediction_sensitivity/fold_01_predictions.csv", pred_m1_01: "{results}/coexpression/prediction_sensitivity/fold_01_predictions_m1.csv", null_01: "{results}/coexpression/prediction_sensitivity/fold_01_null_reference.csv", scaling_01: "{results}/coexpression/prediction_sensitivity/fold_01_scaling.csv", complete_01: "{results}/coexpression/prediction_sensitivity/fold_01_r_complete.json", categorical_levels_01: "{results}/coexpression/prediction_sensitivity/fold_01_categorical_levels.csv", fit_diagnostics_01: "{results}/coexpression/prediction_sensitivity/fold_01_fit_diagnostics.csv", design_audit_01: "{results}/coexpression/prediction_sensitivity/fold_01_design_audit.csv", warnings_01: "{results}/coexpression/prediction_sensitivity/fold_01_warnings.csv", fixed_models_01: "{results}/coexpression/prediction_sensitivity/fold_01_fixed_models.rds", session_info_01: "{results}/coexpression/prediction_sensitivity/fold_01_R_sessionInfo.txt"}
+    params: {model: coexpression.prediction.model, fold: prediction.fold_numbers.f1}
+
+  - name: coexpression_cv_sensitivity_f2
+    module: coexpression
+    script: scripts/prediction/cv_fold.R
+    env: analysis
+    input: {model_input: "{results}/coexpression/prediction_sensitivity/model_input.csv", participant_folds: "{results}/coexpression/prediction_sensitivity/participant_folds.csv", config: "{results}/coexpression/prediction_sensitivity/config.json"}
+    output: &sensitivity_f2
+      {pred_02: "{results}/coexpression/prediction_sensitivity/fold_02_predictions.csv", pred_m1_02: "{results}/coexpression/prediction_sensitivity/fold_02_predictions_m1.csv", null_02: "{results}/coexpression/prediction_sensitivity/fold_02_null_reference.csv", scaling_02: "{results}/coexpression/prediction_sensitivity/fold_02_scaling.csv", complete_02: "{results}/coexpression/prediction_sensitivity/fold_02_r_complete.json", categorical_levels_02: "{results}/coexpression/prediction_sensitivity/fold_02_categorical_levels.csv", fit_diagnostics_02: "{results}/coexpression/prediction_sensitivity/fold_02_fit_diagnostics.csv", design_audit_02: "{results}/coexpression/prediction_sensitivity/fold_02_design_audit.csv", warnings_02: "{results}/coexpression/prediction_sensitivity/fold_02_warnings.csv", fixed_models_02: "{results}/coexpression/prediction_sensitivity/fold_02_fixed_models.rds", session_info_02: "{results}/coexpression/prediction_sensitivity/fold_02_R_sessionInfo.txt"}
+    params: {model: coexpression.prediction.model, fold: prediction.fold_numbers.f2}
+
+  - name: coexpression_cv_sensitivity_f3
+    module: coexpression
+    script: scripts/prediction/cv_fold.R
+    env: analysis
+    input: {model_input: "{results}/coexpression/prediction_sensitivity/model_input.csv", participant_folds: "{results}/coexpression/prediction_sensitivity/participant_folds.csv", config: "{results}/coexpression/prediction_sensitivity/config.json"}
+    output: &sensitivity_f3
+      {pred_03: "{results}/coexpression/prediction_sensitivity/fold_03_predictions.csv", pred_m1_03: "{results}/coexpression/prediction_sensitivity/fold_03_predictions_m1.csv", null_03: "{results}/coexpression/prediction_sensitivity/fold_03_null_reference.csv", scaling_03: "{results}/coexpression/prediction_sensitivity/fold_03_scaling.csv", complete_03: "{results}/coexpression/prediction_sensitivity/fold_03_r_complete.json", categorical_levels_03: "{results}/coexpression/prediction_sensitivity/fold_03_categorical_levels.csv", fit_diagnostics_03: "{results}/coexpression/prediction_sensitivity/fold_03_fit_diagnostics.csv", design_audit_03: "{results}/coexpression/prediction_sensitivity/fold_03_design_audit.csv", warnings_03: "{results}/coexpression/prediction_sensitivity/fold_03_warnings.csv", fixed_models_03: "{results}/coexpression/prediction_sensitivity/fold_03_fixed_models.rds", session_info_03: "{results}/coexpression/prediction_sensitivity/fold_03_R_sessionInfo.txt"}
+    params: {model: coexpression.prediction.model, fold: prediction.fold_numbers.f3}
+
+  - name: coexpression_cv_sensitivity_f4
+    module: coexpression
+    script: scripts/prediction/cv_fold.R
+    env: analysis
+    input: {model_input: "{results}/coexpression/prediction_sensitivity/model_input.csv", participant_folds: "{results}/coexpression/prediction_sensitivity/participant_folds.csv", config: "{results}/coexpression/prediction_sensitivity/config.json"}
+    output: &sensitivity_f4
+      {pred_04: "{results}/coexpression/prediction_sensitivity/fold_04_predictions.csv", pred_m1_04: "{results}/coexpression/prediction_sensitivity/fold_04_predictions_m1.csv", null_04: "{results}/coexpression/prediction_sensitivity/fold_04_null_reference.csv", scaling_04: "{results}/coexpression/prediction_sensitivity/fold_04_scaling.csv", complete_04: "{results}/coexpression/prediction_sensitivity/fold_04_r_complete.json", categorical_levels_04: "{results}/coexpression/prediction_sensitivity/fold_04_categorical_levels.csv", fit_diagnostics_04: "{results}/coexpression/prediction_sensitivity/fold_04_fit_diagnostics.csv", design_audit_04: "{results}/coexpression/prediction_sensitivity/fold_04_design_audit.csv", warnings_04: "{results}/coexpression/prediction_sensitivity/fold_04_warnings.csv", fixed_models_04: "{results}/coexpression/prediction_sensitivity/fold_04_fixed_models.rds", session_info_04: "{results}/coexpression/prediction_sensitivity/fold_04_R_sessionInfo.txt"}
+    params: {model: coexpression.prediction.model, fold: prediction.fold_numbers.f4}
+
+  - name: coexpression_cv_sensitivity_f5
+    module: coexpression
+    script: scripts/prediction/cv_fold.R
+    env: analysis
+    input: {model_input: "{results}/coexpression/prediction_sensitivity/model_input.csv", participant_folds: "{results}/coexpression/prediction_sensitivity/participant_folds.csv", config: "{results}/coexpression/prediction_sensitivity/config.json"}
+    output: &sensitivity_f5
+      {pred_05: "{results}/coexpression/prediction_sensitivity/fold_05_predictions.csv", pred_m1_05: "{results}/coexpression/prediction_sensitivity/fold_05_predictions_m1.csv", null_05: "{results}/coexpression/prediction_sensitivity/fold_05_null_reference.csv", scaling_05: "{results}/coexpression/prediction_sensitivity/fold_05_scaling.csv", complete_05: "{results}/coexpression/prediction_sensitivity/fold_05_r_complete.json", categorical_levels_05: "{results}/coexpression/prediction_sensitivity/fold_05_categorical_levels.csv", fit_diagnostics_05: "{results}/coexpression/prediction_sensitivity/fold_05_fit_diagnostics.csv", design_audit_05: "{results}/coexpression/prediction_sensitivity/fold_05_design_audit.csv", warnings_05: "{results}/coexpression/prediction_sensitivity/fold_05_warnings.csv", fixed_models_05: "{results}/coexpression/prediction_sensitivity/fold_05_fixed_models.rds", session_info_05: "{results}/coexpression/prediction_sensitivity/fold_05_R_sessionInfo.txt"}
+    params: {model: coexpression.prediction.model, fold: prediction.fold_numbers.f5}
+
+  - name: coexpression_aggregate_sensitivity
+    module: coexpression
+    script: scripts/prediction/aggregate.py
+    env: analysis
+    input: {<<: [*sensitivity_cv_inputs, *sensitivity_f1, *sensitivity_f2, *sensitivity_f3, *sensitivity_f4, *sensitivity_f5]}
+    output: {summary_m0: "{results}/coexpression/prediction_sensitivity/summary_m0.csv", summary_m1: "{results}/coexpression/prediction_sensitivity/summary_m1.csv", delta_m1_vs_m0: "{results}/coexpression/prediction_sensitivity/delta_m1_vs_m0.csv"}
+    params: {bootstrap_seed: prediction.bootstrap_seed, bootstrap_resamples: prediction.bootstrap_resamples,
+             ci_quantiles: prediction.ci_quantiles, scaling_tol: prediction.scaling_tol}

@@ -1,0 +1,13 @@
+# The rule files of the pipeline, relative to workflow/; rules run in dependency order, ties in this order.
+include:
+  - rules/ingest.yaml
+  - rules/qc.yaml
+  - rules/expression.yaml
+  - rules/deconvolution.yaml
+  - rules/deconvolution_validation.yaml
+  - rules/repertoire_herv.yaml
+  - rules/cgm_phenotype.yaml
+  - rules/prediction.yaml
+  - rules/coexpression.yaml
+  - rules/tf_activity.yaml
+  - rules/figures.yaml

@@ -1,0 +1,27 @@
+# A 3-rule chain declared in reverse order (c needs b needs a), plus d with an external script.
+rules:
+  - name: c
+    module: toy
+    script: scripts/step.py
+    env: local
+    input: {b: "{results}/toy/b.txt"}
+    output: {out: "{results}/toy/c.txt"}
+  - name: b
+    module: toy
+    script: scripts/step.py
+    env: local
+    input: {a: "{results}/toy/a.txt"}
+    output: {out: "{results}/toy/b.txt"}
+    params: {factor: toy.factor, opts: toy.opts}
+  - name: a
+    module: toy
+    script: scripts/step.py
+    env: local
+    input: {raw: "{data}/raw.txt"}
+    output: {out: "{results}/toy/a.txt"}
+  - name: d
+    module: toy
+    script: "{ext}/ext.py"
+    env: local
+    input: {src: "{results}/toy/a.txt"}
+    output: {out: "{results}/ext/d.txt"}

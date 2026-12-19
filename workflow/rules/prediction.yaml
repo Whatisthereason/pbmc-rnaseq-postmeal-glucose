@@ -1,0 +1,339 @@
+# Rules of module prediction (glucose-curve prediction after dinner, M0 / M1 / M2).
+# Paths: {S} and {results} are keys of paths: in config.yaml. Params are dotted keys of the prediction section.
+rules:
+  - name: prediction_mono_lymph_table        # monocyte / lymphocyte ratio per person from CIBERSORT
+    module: prediction
+    script: scripts/prediction/mono_lymph_table.py
+    env: analysis
+    input: {cibersort: "{results}/deconvolution/iobr_cibersort.csv"}
+    output: {table: "{results}/prediction/cibersort_mono_lymph_ratio.csv"}
+    params: {monocytes_name: prediction.mono_lymph.monocytes_name, lymph_name_regex: prediction.mono_lymph.lymph_name_regex,
+             n_lymph_columns: prediction.mono_lymph.n_lymph_columns}
+
+  - name: prediction_model_table             # one row per clean dinner of a person with kept RNA
+    module: prediction
+    script: scripts/prediction/model_table.py
+    env: analysis
+    input:                                   # names as in the original provenance.json
+      curves: "{S}/paper_method/highest_calory_windows/dinner/03_paper_dinner_curves.parquet"
+      meals: "{S}/paper_method/highest_calory_windows/dinner/03_paper_dinner_meals.parquet"
+      cgm: "{S}/results/cgm_filtered.parquet"
+      clinical: "{S}/results/clinical_variables_expanded_yearly0_filtered.parquet"
+      analysable: "{results}/qc/analysable.csv"
+      A_ids: "{results}/prediction/cibersort_mono_lymph_ratio.csv"
+    output: {table: "{results}/prediction/model_table.csv", provenance: "{results}/prediction/model_table_provenance.json"}
+    params: {fold_seed: prediction.fold_seed, baseline_visit: prediction.baseline_visit, expected: prediction.expected_table}
+
+  - name: prediction_folds                   # person folds stratified by batch x sex
+    module: prediction
+    script: scripts/prediction/folds.py
+    env: analysis
+    input: {table: "{results}/prediction/model_table.csv"}
+    output: {folds: "{results}/prediction/folds.csv"}
+    params: {seed: prediction.fold_seed, folds: prediction.folds, attempts: prediction.fold_attempts}
+
+  # ---- M0 (baseline model): inputs for R, R cross-validation per fold, aggregation
+  - name: prediction_cv_inputs_m0           # inputs of the R cross-validation, baseline model
+    module: prediction
+    script: scripts/prediction/cv_inputs.py
+    env: analysis
+    input:
+      table: "{results}/prediction/model_table.csv"
+      table_provenance: "{results}/prediction/model_table_provenance.json"
+      folds: "{results}/prediction/folds.csv"
+    output: &m0_cv_inputs
+      model_input: "{results}/prediction/m0/model_input.csv"
+      participant_folds: "{results}/prediction/m0/participant_folds.csv"
+      config: "{results}/prediction/m0/config.json"
+      provenance: "{results}/prediction/m0/provenance.json"
+    params: {model: prediction.families.m0, seed: prediction.fold_seed, folds: prediction.folds, predictors: prediction.predictors,
+             predictor_tol: prediction.predictor_tol, real_table: prediction.real_table}
+
+  - name: prediction_cv_m0_f1               # R cross-validation of fold 1, one R process per fold
+    module: prediction
+    script: scripts/prediction/cv_fold.R
+    env: analysis
+    input: {model_input: "{results}/prediction/m0/model_input.csv", participant_folds: "{results}/prediction/m0/participant_folds.csv",
+            config: "{results}/prediction/m0/config.json"}
+    output: &m0_f1
+      {pred_01: "{results}/prediction/m0/fold_01_predictions.csv", null_01: "{results}/prediction/m0/fold_01_null_reference.csv",
+       scaling_01: "{results}/prediction/m0/fold_01_scaling.csv", complete_01: "{results}/prediction/m0/fold_01_r_complete.json",
+       categorical_levels_01: "{results}/prediction/m0/fold_01_categorical_levels.csv",
+       fit_diagnostics_01: "{results}/prediction/m0/fold_01_fit_diagnostics.csv", design_audit_01: "{results}/prediction/m0/fold_01_design_audit.csv",
+       warnings_01: "{results}/prediction/m0/fold_01_warnings.csv", fixed_models_01: "{results}/prediction/m0/fold_01_fixed_models.rds",
+       session_info_01: "{results}/prediction/m0/fold_01_R_sessionInfo.txt"}
+    params: {model: prediction.families.m0, fold: prediction.fold_numbers.f1}
+
+  - name: prediction_cv_m0_f2               # R cross-validation of fold 2, one R process per fold
+    module: prediction
+    script: scripts/prediction/cv_fold.R
+    env: analysis
+    input: {model_input: "{results}/prediction/m0/model_input.csv", participant_folds: "{results}/prediction/m0/participant_folds.csv",
+            config: "{results}/prediction/m0/config.json"}
+    output: &m0_f2
+      {pred_02: "{results}/prediction/m0/fold_02_predictions.csv", null_02: "{results}/prediction/m0/fold_02_null_reference.csv",
+       scaling_02: "{results}/prediction/m0/fold_02_scaling.csv", complete_02: "{results}/prediction/m0/fold_02_r_complete.json",
+       categorical_levels_02: "{results}/prediction/m0/fold_02_categorical_levels.csv",
+       fit_diagnostics_02: "{results}/prediction/m0/fold_02_fit_diagnostics.csv", design_audit_02: "{results}/prediction/m0/fold_02_design_audit.csv",
+       warnings_02: "{results}/prediction/m0/fold_02_warnings.csv", fixed_models_02: "{results}/prediction/m0/fold_02_fixed_models.rds",
+       session_info_02: "{results}/prediction/m0/fold_02_R_sessionInfo.txt"}
+    params: {model: prediction.families.m0, fold: prediction.fold_numbers.f2}
+
+  - name: prediction_cv_m0_f3               # R cross-validation of fold 3, one R process per fold
+    module: prediction
+    script: scripts/prediction/cv_fold.R
+    env: analysis
+    input: {model_input: "{results}/prediction/m0/model_input.csv", participant_folds: "{results}/prediction/m0/participant_folds.csv",
+            config: "{results}/prediction/m0/config.json"}
+    output: &m0_f3
+      {pred_03: "{results}/prediction/m0/fold_03_predictions.csv", null_03: "{results}/prediction/m0/fold_03_null_reference.csv",
+       scaling_03: "{results}/prediction/m0/fold_03_scaling.csv", complete_03: "{results}/prediction/m0/fold_03_r_complete.json",
+       categorical_levels_03: "{results}/prediction/m0/fold_03_categorical_levels.csv",
+       fit_diagnostics_03: "{results}/prediction/m0/fold_03_fit_diagnostics.csv", design_audit_03: "{results}/prediction/m0/fold_03_design_audit.csv",
+       warnings_03: "{results}/prediction/m0/fold_03_warnings.csv", fixed_models_03: "{results}/prediction/m0/fold_03_fixed_models.rds",
+       session_info_03: "{results}/prediction/m0/fold_03_R_sessionInfo.txt"}
+    params: {model: prediction.families.m0, fold: prediction.fold_numbers.f3}
+
+  - name: prediction_cv_m0_f4               # R cross-validation of fold 4, one R process per fold
+    module: prediction
+    script: scripts/prediction/cv_fold.R
+    env: analysis
+    input: {model_input: "{results}/prediction/m0/model_input.csv", participant_folds: "{results}/prediction/m0/participant_folds.csv",
+            config: "{results}/prediction/m0/config.json"}
+    output: &m0_f4
+      {pred_04: "{results}/prediction/m0/fold_04_predictions.csv", null_04: "{results}/prediction/m0/fold_04_null_reference.csv",
+       scaling_04: "{results}/prediction/m0/fold_04_scaling.csv", complete_04: "{results}/prediction/m0/fold_04_r_complete.json",
+       categorical_levels_04: "{results}/prediction/m0/fold_04_categorical_levels.csv",
+       fit_diagnostics_04: "{results}/prediction/m0/fold_04_fit_diagnostics.csv", design_audit_04: "{results}/prediction/m0/fold_04_design_audit.csv",
+       warnings_04: "{results}/prediction/m0/fold_04_warnings.csv", fixed_models_04: "{results}/prediction/m0/fold_04_fixed_models.rds",
+       session_info_04: "{results}/prediction/m0/fold_04_R_sessionInfo.txt"}
+    params: {model: prediction.families.m0, fold: prediction.fold_numbers.f4}
+
+  - name: prediction_cv_m0_f5               # R cross-validation of fold 5, one R process per fold
+    module: prediction
+    script: scripts/prediction/cv_fold.R
+    env: analysis
+    input: {model_input: "{results}/prediction/m0/model_input.csv", participant_folds: "{results}/prediction/m0/participant_folds.csv",
+            config: "{results}/prediction/m0/config.json"}
+    output: &m0_f5
+      {pred_05: "{results}/prediction/m0/fold_05_predictions.csv", null_05: "{results}/prediction/m0/fold_05_null_reference.csv",
+       scaling_05: "{results}/prediction/m0/fold_05_scaling.csv", complete_05: "{results}/prediction/m0/fold_05_r_complete.json",
+       categorical_levels_05: "{results}/prediction/m0/fold_05_categorical_levels.csv",
+       fit_diagnostics_05: "{results}/prediction/m0/fold_05_fit_diagnostics.csv", design_audit_05: "{results}/prediction/m0/fold_05_design_audit.csv",
+       warnings_05: "{results}/prediction/m0/fold_05_warnings.csv", fixed_models_05: "{results}/prediction/m0/fold_05_fixed_models.rds",
+       session_info_05: "{results}/prediction/m0/fold_05_R_sessionInfo.txt"}
+    params: {model: prediction.families.m0, fold: prediction.fold_numbers.f5}
+
+  - name: prediction_aggregate_m0           # check every fold, then pooled metrics and bootstrap intervals
+    # input = the four files of the cv_inputs rule and the files of the five fold rules (YAML merge of the anchors)
+    module: prediction
+    script: scripts/prediction/aggregate.py
+    env: analysis
+    input: {<<: [*m0_cv_inputs, *m0_f1, *m0_f2, *m0_f3, *m0_f4, *m0_f5]}
+    output: {summary_m0: "{results}/prediction/m0/summary_m0.csv"}
+    params: {bootstrap_seed: prediction.bootstrap_seed, bootstrap_resamples: prediction.bootstrap_resamples,
+             ci_quantiles: prediction.ci_quantiles, scaling_tol: prediction.scaling_tol}
+
+  # ---- M1 = M0 + log(monocytes / lymphocytes): inputs for R, R cross-validation per fold, aggregation
+  - name: prediction_cv_inputs_m1           # inputs of the R cross-validation, M0 + monocyte/lymphocyte ratio
+    module: prediction
+    script: scripts/prediction/cv_inputs.py
+    env: analysis
+    input:
+      table: "{results}/prediction/model_table.csv"
+      table_provenance: "{results}/prediction/model_table_provenance.json"
+      folds: "{results}/prediction/folds.csv"
+      ratio: "{results}/prediction/cibersort_mono_lymph_ratio.csv"
+    output: &m1_cv_inputs
+      model_input: "{results}/prediction/m1/model_input.csv"
+      participant_folds: "{results}/prediction/m1/participant_folds.csv"
+      config: "{results}/prediction/m1/config.json"
+      provenance: "{results}/prediction/m1/provenance.json"
+    params: {model: prediction.families.m1, seed: prediction.fold_seed, folds: prediction.folds, predictors: prediction.predictors,
+             predictor_tol: prediction.predictor_tol, real_table: prediction.real_table}
+
+  - name: prediction_cv_m1_f1               # R cross-validation of fold 1, one R process per fold
+    module: prediction
+    script: scripts/prediction/cv_fold.R
+    env: analysis
+    input: {model_input: "{results}/prediction/m1/model_input.csv", participant_folds: "{results}/prediction/m1/participant_folds.csv",
+            config: "{results}/prediction/m1/config.json"}
+    output: &m1_f1
+      {pred_01: "{results}/prediction/m1/fold_01_predictions.csv", pred_m1_01: "{results}/prediction/m1/fold_01_predictions_m1.csv",
+       null_01: "{results}/prediction/m1/fold_01_null_reference.csv", scaling_01: "{results}/prediction/m1/fold_01_scaling.csv",
+       complete_01: "{results}/prediction/m1/fold_01_r_complete.json", categorical_levels_01: "{results}/prediction/m1/fold_01_categorical_levels.csv",
+       fit_diagnostics_01: "{results}/prediction/m1/fold_01_fit_diagnostics.csv", design_audit_01: "{results}/prediction/m1/fold_01_design_audit.csv",
+       warnings_01: "{results}/prediction/m1/fold_01_warnings.csv", fixed_models_01: "{results}/prediction/m1/fold_01_fixed_models.rds",
+       session_info_01: "{results}/prediction/m1/fold_01_R_sessionInfo.txt"}
+    params: {model: prediction.families.m1, fold: prediction.fold_numbers.f1}
+
+  - name: prediction_cv_m1_f2               # R cross-validation of fold 2, one R process per fold
+    module: prediction
+    script: scripts/prediction/cv_fold.R
+    env: analysis
+    input: {model_input: "{results}/prediction/m1/model_input.csv", participant_folds: "{results}/prediction/m1/participant_folds.csv",
+            config: "{results}/prediction/m1/config.json"}
+    output: &m1_f2
+      {pred_02: "{results}/prediction/m1/fold_02_predictions.csv", pred_m1_02: "{results}/prediction/m1/fold_02_predictions_m1.csv",
+       null_02: "{results}/prediction/m1/fold_02_null_reference.csv", scaling_02: "{results}/prediction/m1/fold_02_scaling.csv",
+       complete_02: "{results}/prediction/m1/fold_02_r_complete.json", categorical_levels_02: "{results}/prediction/m1/fold_02_categorical_levels.csv",
+       fit_diagnostics_02: "{results}/prediction/m1/fold_02_fit_diagnostics.csv", design_audit_02: "{results}/prediction/m1/fold_02_design_audit.csv",
+       warnings_02: "{results}/prediction/m1/fold_02_warnings.csv", fixed_models_02: "{results}/prediction/m1/fold_02_fixed_models.rds",
+       session_info_02: "{results}/prediction/m1/fold_02_R_sessionInfo.txt"}
+    params: {model: prediction.families.m1, fold: prediction.fold_numbers.f2}
+
+  - name: prediction_cv_m1_f3               # R cross-validation of fold 3, one R process per fold
+    module: prediction
+    script: scripts/prediction/cv_fold.R
+    env: analysis
+    input: {model_input: "{results}/prediction/m1/model_input.csv", participant_folds: "{results}/prediction/m1/participant_folds.csv",
+            config: "{results}/prediction/m1/config.json"}
+    output: &m1_f3
+      {pred_03: "{results}/prediction/m1/fold_03_predictions.csv", pred_m1_03: "{results}/prediction/m1/fold_03_predictions_m1.csv",
+       null_03: "{results}/prediction/m1/fold_03_null_reference.csv", scaling_03: "{results}/prediction/m1/fold_03_scaling.csv",
+       complete_03: "{results}/prediction/m1/fold_03_r_complete.json", categorical_levels_03: "{results}/prediction/m1/fold_03_categorical_levels.csv",
+       fit_diagnostics_03: "{results}/prediction/m1/fold_03_fit_diagnostics.csv", design_audit_03: "{results}/prediction/m1/fold_03_design_audit.csv",
+       warnings_03: "{results}/prediction/m1/fold_03_warnings.csv", fixed_models_03: "{results}/prediction/m1/fold_03_fixed_models.rds",
+       session_info_03: "{results}/prediction/m1/fold_03_R_sessionInfo.txt"}
+    params: {model: prediction.families.m1, fold: prediction.fold_numbers.f3}
+
+  - name: prediction_cv_m1_f4               # R cross-validation of fold 4, one R process per fold
+    module: prediction
+    script: scripts/prediction/cv_fold.R
+    env: analysis
+    input: {model_input: "{results}/prediction/m1/model_input.csv", participant_folds: "{results}/prediction/m1/participant_folds.csv",
+            config: "{results}/prediction/m1/config.json"}
+    output: &m1_f4
+      {pred_04: "{results}/prediction/m1/fold_04_predictions.csv", pred_m1_04: "{results}/prediction/m1/fold_04_predictions_m1.csv",
+       null_04: "{results}/prediction/m1/fold_04_null_reference.csv", scaling_04: "{results}/prediction/m1/fold_04_scaling.csv",
+       complete_04: "{results}/prediction/m1/fold_04_r_complete.json", categorical_levels_04: "{results}/prediction/m1/fold_04_categorical_levels.csv",
+       fit_diagnostics_04: "{results}/prediction/m1/fold_04_fit_diagnostics.csv", design_audit_04: "{results}/prediction/m1/fold_04_design_audit.csv",
+       warnings_04: "{results}/prediction/m1/fold_04_warnings.csv", fixed_models_04: "{results}/prediction/m1/fold_04_fixed_models.rds",
+       session_info_04: "{results}/prediction/m1/fold_04_R_sessionInfo.txt"}
+    params: {model: prediction.families.m1, fold: prediction.fold_numbers.f4}
+
+  - name: prediction_cv_m1_f5               # R cross-validation of fold 5, one R process per fold
+    module: prediction
+    script: scripts/prediction/cv_fold.R
+    env: analysis
+    input: {model_input: "{results}/prediction/m1/model_input.csv", participant_folds: "{results}/prediction/m1/participant_folds.csv",
+            config: "{results}/prediction/m1/config.json"}
+    output: &m1_f5
+      {pred_05: "{results}/prediction/m1/fold_05_predictions.csv", pred_m1_05: "{results}/prediction/m1/fold_05_predictions_m1.csv",
+       null_05: "{results}/prediction/m1/fold_05_null_reference.csv", scaling_05: "{results}/prediction/m1/fold_05_scaling.csv",
+       complete_05: "{results}/prediction/m1/fold_05_r_complete.json", categorical_levels_05: "{results}/prediction/m1/fold_05_categorical_levels.csv",
+       fit_diagnostics_05: "{results}/prediction/m1/fold_05_fit_diagnostics.csv", design_audit_05: "{results}/prediction/m1/fold_05_design_audit.csv",
+       warnings_05: "{results}/prediction/m1/fold_05_warnings.csv", fixed_models_05: "{results}/prediction/m1/fold_05_fixed_models.rds",
+       session_info_05: "{results}/prediction/m1/fold_05_R_sessionInfo.txt"}
+    params: {model: prediction.families.m1, fold: prediction.fold_numbers.f5}
+
+  - name: prediction_aggregate_m1           # check every fold, then pooled metrics and bootstrap intervals
+    module: prediction
+    script: scripts/prediction/aggregate.py
+    env: analysis
+    input: {<<: [*m1_cv_inputs, *m1_f1, *m1_f2, *m1_f3, *m1_f4, *m1_f5]}
+    output: {summary_m0: "{results}/prediction/m1/summary_m0.csv", summary_m1: "{results}/prediction/m1/summary_m1.csv", delta_m1_vs_m0: "{results}/prediction/m1/delta_m1_vs_m0.csv"}
+    params: {bootstrap_seed: prediction.bootstrap_seed, bootstrap_resamples: prediction.bootstrap_resamples,
+             ci_quantiles: prediction.ci_quantiles, scaling_tol: prediction.scaling_tol}
+
+  # ---- M2 = M0 + CD4 memory share of lymphocytes: inputs for R, R cross-validation per fold, aggregation
+  - name: prediction_cv_inputs_m2           # inputs of the R cross-validation, M0 + CD4 memory share
+    module: prediction
+    script: scripts/prediction/cv_inputs.py
+    env: analysis
+    input:
+      table: "{results}/prediction/model_table.csv"
+      table_provenance: "{results}/prediction/model_table_provenance.json"
+      folds: "{results}/prediction/folds.csv"
+      ratio: "{results}/prediction/cibersort_mono_lymph_ratio.csv"
+    output: &m2_cv_inputs
+      model_input: "{results}/prediction/m2/model_input.csv"
+      participant_folds: "{results}/prediction/m2/participant_folds.csv"
+      config: "{results}/prediction/m2/config.json"
+      provenance: "{results}/prediction/m2/provenance.json"
+    params: {model: prediction.families.m2, seed: prediction.fold_seed, folds: prediction.folds, predictors: prediction.predictors,
+             predictor_tol: prediction.predictor_tol, real_table: prediction.real_table}
+
+  - name: prediction_cv_m2_f1               # R cross-validation of fold 1, one R process per fold
+    module: prediction
+    script: scripts/prediction/cv_fold.R
+    env: analysis
+    input: {model_input: "{results}/prediction/m2/model_input.csv", participant_folds: "{results}/prediction/m2/participant_folds.csv",
+            config: "{results}/prediction/m2/config.json"}
+    output: &m2_f1
+      {pred_01: "{results}/prediction/m2/fold_01_predictions.csv", pred_m2_01: "{results}/prediction/m2/fold_01_predictions_m2.csv",
+       null_01: "{results}/prediction/m2/fold_01_null_reference.csv", scaling_01: "{results}/prediction/m2/fold_01_scaling.csv",
+       complete_01: "{results}/prediction/m2/fold_01_r_complete.json", categorical_levels_01: "{results}/prediction/m2/fold_01_categorical_levels.csv",
+       fit_diagnostics_01: "{results}/prediction/m2/fold_01_fit_diagnostics.csv", design_audit_01: "{results}/prediction/m2/fold_01_design_audit.csv",
+       warnings_01: "{results}/prediction/m2/fold_01_warnings.csv", fixed_models_01: "{results}/prediction/m2/fold_01_fixed_models.rds",
+       session_info_01: "{results}/prediction/m2/fold_01_R_sessionInfo.txt"}
+    params: {model: prediction.families.m2, fold: prediction.fold_numbers.f1}
+
+  - name: prediction_cv_m2_f2               # R cross-validation of fold 2, one R process per fold
+    module: prediction
+    script: scripts/prediction/cv_fold.R
+    env: analysis
+    input: {model_input: "{results}/prediction/m2/model_input.csv", participant_folds: "{results}/prediction/m2/participant_folds.csv",
+            config: "{results}/prediction/m2/config.json"}
+    output: &m2_f2
+      {pred_02: "{results}/prediction/m2/fold_02_predictions.csv", pred_m2_02: "{results}/prediction/m2/fold_02_predictions_m2.csv",
+       null_02: "{results}/prediction/m2/fold_02_null_reference.csv", scaling_02: "{results}/prediction/m2/fold_02_scaling.csv",
+       complete_02: "{results}/prediction/m2/fold_02_r_complete.json", categorical_levels_02: "{results}/prediction/m2/fold_02_categorical_levels.csv",
+       fit_diagnostics_02: "{results}/prediction/m2/fold_02_fit_diagnostics.csv", design_audit_02: "{results}/prediction/m2/fold_02_design_audit.csv",
+       warnings_02: "{results}/prediction/m2/fold_02_warnings.csv", fixed_models_02: "{results}/prediction/m2/fold_02_fixed_models.rds",
+       session_info_02: "{results}/prediction/m2/fold_02_R_sessionInfo.txt"}
+    params: {model: prediction.families.m2, fold: prediction.fold_numbers.f2}
+
+  - name: prediction_cv_m2_f3               # R cross-validation of fold 3, one R process per fold
+    module: prediction
+    script: scripts/prediction/cv_fold.R
+    env: analysis
+    input: {model_input: "{results}/prediction/m2/model_input.csv", participant_folds: "{results}/prediction/m2/participant_folds.csv",
+            config: "{results}/prediction/m2/config.json"}
+    output: &m2_f3
+      {pred_03: "{results}/prediction/m2/fold_03_predictions.csv", pred_m2_03: "{results}/prediction/m2/fold_03_predictions_m2.csv",
+       null_03: "{results}/prediction/m2/fold_03_null_reference.csv", scaling_03: "{results}/prediction/m2/fold_03_scaling.csv",
+       complete_03: "{results}/prediction/m2/fold_03_r_complete.json", categorical_levels_03: "{results}/prediction/m2/fold_03_categorical_levels.csv",
+       fit_diagnostics_03: "{results}/prediction/m2/fold_03_fit_diagnostics.csv", design_audit_03: "{results}/prediction/m2/fold_03_design_audit.csv",
+       warnings_03: "{results}/prediction/m2/fold_03_warnings.csv", fixed_models_03: "{results}/prediction/m2/fold_03_fixed_models.rds",
+       session_info_03: "{results}/prediction/m2/fold_03_R_sessionInfo.txt"}
+    params: {model: prediction.families.m2, fold: prediction.fold_numbers.f3}
+
+  - name: prediction_cv_m2_f4               # R cross-validation of fold 4, one R process per fold
+    module: prediction
+    script: scripts/prediction/cv_fold.R
+    env: analysis
+    input: {model_input: "{results}/prediction/m2/model_input.csv", participant_folds: "{results}/prediction/m2/participant_folds.csv",
+            config: "{results}/prediction/m2/config.json"}
+    output: &m2_f4
+      {pred_04: "{results}/prediction/m2/fold_04_predictions.csv", pred_m2_04: "{results}/prediction/m2/fold_04_predictions_m2.csv",
+       null_04: "{results}/prediction/m2/fold_04_null_reference.csv", scaling_04: "{results}/prediction/m2/fold_04_scaling.csv",
+       complete_04: "{results}/prediction/m2/fold_04_r_complete.json", categorical_levels_04: "{results}/prediction/m2/fold_04_categorical_levels.csv",
+       fit_diagnostics_04: "{results}/prediction/m2/fold_04_fit_diagnostics.csv", design_audit_04: "{results}/prediction/m2/fold_04_design_audit.csv",
+       warnings_04: "{results}/prediction/m2/fold_04_warnings.csv", fixed_models_04: "{results}/prediction/m2/fold_04_fixed_models.rds",
+       session_info_04: "{results}/prediction/m2/fold_04_R_sessionInfo.txt"}
+    params: {model: prediction.families.m2, fold: prediction.fold_numbers.f4}
+
+  - name: prediction_cv_m2_f5               # R cross-validation of fold 5, one R process per fold
+    module: prediction
+    script: scripts/prediction/cv_fold.R
+    env: analysis
+    input: {model_input: "{results}/prediction/m2/model_input.csv", participant_folds: "{results}/prediction/m2/participant_folds.csv",
+            config: "{results}/prediction/m2/config.json"}
+    output: &m2_f5
+      {pred_05: "{results}/prediction/m2/fold_05_predictions.csv", pred_m2_05: "{results}/prediction/m2/fold_05_predictions_m2.csv",
+       null_05: "{results}/prediction/m2/fold_05_null_reference.csv", scaling_05: "{results}/prediction/m2/fold_05_scaling.csv",
+       complete_05: "{results}/prediction/m2/fold_05_r_complete.json", categorical_levels_05: "{results}/prediction/m2/fold_05_categorical_levels.csv",
+       fit_diagnostics_05: "{results}/prediction/m2/fold_05_fit_diagnostics.csv", design_audit_05: "{results}/prediction/m2/fold_05_design_audit.csv",
+       warnings_05: "{results}/prediction/m2/fold_05_warnings.csv", fixed_models_05: "{results}/prediction/m2/fold_05_fixed_models.rds",
+       session_info_05: "{results}/prediction/m2/fold_05_R_sessionInfo.txt"}
+    params: {model: prediction.families.m2, fold: prediction.fold_numbers.f5}
+
+  - name: prediction_aggregate_m2           # check every fold, then pooled metrics and bootstrap intervals
+    module: prediction
+    script: scripts/prediction/aggregate.py
+    env: analysis
+    input: {<<: [*m2_cv_inputs, *m2_f1, *m2_f2, *m2_f3, *m2_f4, *m2_f5]}
+    output: {summary_m0: "{results}/prediction/m2/summary_m0.csv", summary_m2: "{results}/prediction/m2/summary_m2.csv", delta_m2_vs_m0: "{results}/prediction/m2/delta_m2_vs_m0.csv"}
+    params: {bootstrap_seed: prediction.bootstrap_seed, bootstrap_resamples: prediction.bootstrap_resamples,
+             ci_quantiles: prediction.ci_quantiles, scaling_tol: prediction.scaling_tol}

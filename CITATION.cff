@@ -1,0 +1,33 @@
+cff-version: 1.2.0
+message: "If you use this code, please cite it as below."
+title: "PBMC RNA-seq and post-meal glucose: analysis pipeline"
+abstract: >-
+  Pipeline that relates the immune-cell composition of blood, estimated from bulk RNA-seq of peripheral blood
+  mononuclear cells, to post-dinner glucose curves from continuous glucose monitoring in the Human Phenotype Project.
+type: software
+authors:
+  - given-names: Aleksandr
+    family-names: Efremov
+    orcid: "https://orcid.org/0000-0001-7016-5108"
+  - given-names: Cristina
+    family-names: Correa Segade
+    orcid: "https://orcid.org/0009-0006-5667-9296"
+repository-code: "https://github.com/Whatisthereason/pbmc-rnaseq-postmeal-glucose"
+license: MIT
+version: "1.0.0"
+date-released: "2026-12-19"
+keywords:
+  - RNA-seq
+  - PBMC
+  - continuous glucose monitoring
+  - cell-type deconvolution
+  - reproducible research
+references:
+  - type: article
+    title: "A foundation model for continuous glucose monitoring data"
+    authors:
+      - family-names: Lutsker
+        given-names: Guy
+    journal: Nature
+    year: 2026
+    doi: "10.1038/s41586-025-09925-9"

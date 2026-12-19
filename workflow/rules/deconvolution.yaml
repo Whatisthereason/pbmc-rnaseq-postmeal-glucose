@@ -1,0 +1,128 @@
+# Module deconvolution: immune-cell fractions per person from bulk PBMC RNA-seq.
+# ABIS; IOBR, one rule per method (ips, estimate, xcell, timer removed 2026-12-17); the IOBR matrix for the lab;
+# corrected xCell and its checks.
+rules:
+  - name: abis
+    module: deconvolution
+    script: scripts/deconvolution/abis.R
+    env: analysis
+    input:
+      raw_counts: "{results}/ingest/raw_counts.csv.gz"
+      analysable: "{results}/qc/analysable.csv"
+      keep: "{results}/expression/keep.csv"
+    output:
+      fractions: "{results}/deconvolution/abis.csv"
+
+  # One rule per IOBR method, fast ones first; the output key names the method.
+  - name: iobr_mcpcounter
+    module: deconvolution
+    script: scripts/deconvolution/iobr_method.R
+    env: analysis
+    input: &iobr_input
+      raw_counts: "{results}/ingest/raw_counts.csv.gz"
+      analysable: "{results}/qc/analysable.csv"
+      keep: "{results}/expression/keep.csv"
+    output: {mcpcounter: "{results}/deconvolution/iobr_mcpcounter.csv"}
+    params: &iobr_params
+      seed: deconvolution.seed
+      timer_cancer: deconvolution.timer_cancer
+  - name: iobr_epic
+    module: deconvolution
+    script: scripts/deconvolution/iobr_method.R
+    env: analysis
+    input: *iobr_input
+    output: {epic: "{results}/deconvolution/iobr_epic.csv"}
+    params: *iobr_params
+  - name: iobr_quantiseq
+    module: deconvolution
+    script: scripts/deconvolution/iobr_method.R
+    env: analysis
+    input: *iobr_input
+    output: {quantiseq: "{results}/deconvolution/iobr_quantiseq.csv"}
+    params: *iobr_params
+  - name: iobr_cibersort
+    module: deconvolution
+    script: scripts/deconvolution/iobr_method.R
+    env: analysis
+    input: *iobr_input
+    output: {cibersort: "{results}/deconvolution/iobr_cibersort.csv"}
+    params: *iobr_params
+  - name: iobr_cibersort_abs
+    module: deconvolution
+    script: scripts/deconvolution/iobr_method.R
+    env: analysis
+    input: *iobr_input
+    output: {cibersort_abs: "{results}/deconvolution/iobr_cibersort_abs.csv"}
+    params: *iobr_params
+
+  - name: iobr_matrix
+    module: deconvolution
+    script: scripts/deconvolution/iobr_matrix.R
+    env: analysis
+    input:
+      cibersort: "{results}/deconvolution/iobr_cibersort.csv"
+      cibersort_abs: "{results}/deconvolution/iobr_cibersort_abs.csv"
+      epic: "{results}/deconvolution/iobr_epic.csv"
+      quantiseq: "{results}/deconvolution/iobr_quantiseq.csv"
+      mcpcounter: "{results}/deconvolution/iobr_mcpcounter.csv"
+    output:
+      matrix: "{results}/deconvolution/RNA_IOBR_estimation_matrix.Rda"
+      readme: "{results}/deconvolution/RNA_IOBR_estimation_matrix_README.txt"
+    params:
+      image: images.analysis
+
+  - name: xcell_fixed_regress
+    module: deconvolution
+    script: scripts/deconvolution/xcell_fixed.R
+    env: analysis
+    input:
+      raw_counts: "{results}/ingest/raw_counts.csv.gz"
+      analysable: "{results}/qc/analysable.csv"
+      keep: "{results}/expression/keep.csv"
+      iobr_cibersort: "{results}/deconvolution/iobr_cibersort.csv"
+      code: "{workflow}/scripts/deconvolution/xcell_fixed.R"
+    output:
+      scores: "{results}/deconvolution/xcell_fixed_regress.csv"
+      provenance: "{results}/deconvolution/xcell_fixed_regress_provenance.txt"
+    params:
+      step: deconvolution.xcell_fixed.regress_step
+      rho_regress: deconvolution.xcell_fixed.regress_rho
+      tolerance: deconvolution.xcell_fixed.regress_tolerance
+
+  - name: xcell_fixed_cohort
+    module: deconvolution
+    script: scripts/deconvolution/xcell_fixed.R
+    env: analysis
+    input:
+      raw_counts: "{results}/ingest/raw_counts.csv.gz"
+      analysable: "{results}/qc/analysable.csv"
+      keep: "{results}/expression/keep.csv"
+      iobr_cibersort: "{results}/deconvolution/iobr_cibersort.csv"
+      code: "{workflow}/scripts/deconvolution/xcell_fixed.R"
+      folds: "{results}/prediction/m2/participant_folds.csv"   # the folds of the M2 run
+    output:
+      scores: "{results}/deconvolution/xcell_fixed_cohort.csv"
+      provenance: "{results}/deconvolution/xcell_fixed_cohort_provenance.txt"
+    params:
+      n_people: deconvolution.xcell_fixed.cohort_n_people
+
+  - name: xcell_fixed_check
+    module: deconvolution
+    script: scripts/deconvolution/xcell_fixed_check.py
+    env: analysis
+    input:
+      xcell: "{results}/deconvolution/xcell_fixed_cohort.csv"
+      analysable: "{results}/qc/analysable.csv"
+      anthro: "{results}/ingest/anthro.csv"
+      iobr_cibersort: "{results}/deconvolution/iobr_cibersort.csv"
+      blood_counts: "{results}/deconvolution_validation/blood_counts.csv"
+    output:
+      report: "{results}/deconvolution/xcell_fixed_check.txt"
+    params:
+      n_people: deconvolution.xcell_fixed.cohort_n_people
+      tde1_first_batch: deconvolution.tde1_first_batch
+      cells: deconvolution.xcell_fixed.check_cells
+      tests: deconvolution.xcell_fixed.check_tests
+      min_rho_monocytes: deconvolution.xcell_fixed.check_min_rho_monocytes
+      n_boot: deconvolution.xcell_fixed.check_n_boot
+      boot_seed: deconvolution.xcell_fixed.check_boot_seed

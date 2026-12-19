@@ -1,0 +1,186 @@
+# Software environment for the cgm_pbmc analysis container, version 2 (CBIO7102).
+#
+# v2 = the first image's packages + IOBR, TRUST4, HERV quantification, vim,
+# notebook kernels and fastTopics (added 2026-11-17 to 2026-11-19).
+# build.sh installs exactly the committed pixi.lock; after changing this file, update it with relock.sh.
+#
+# Package names and R 4.4 / Python builds were checked against the conda-forge
+# and bioconda indexes on 2026-11-19.
+#
+# Pins:
+#   - R 4.4: r-immunedeconv has no R 4.5 build.
+#   - Python 3.12 (default env): decoupler-py 2.x and scanpy 1.12.
+#   - pandas < 3: matches the pandas 2 code in cgm_pbmc.
+#   - Python 3.10 (env "herv"): telescope 1.0.3 has no newer Python build.
+#
+# TOML rule learned in v1: a package name containing a dot must be quoted.
+
+[workspace]
+name = "cgm-pbmc"
+version = "0.2.0"
+channels = ["conda-forge", "bioconda"]
+platforms = ["linux-64"]
+
+[dependencies]
+# ===== unchanged from v1 =====
+# --- Python: general statistics and data ---
+python = "3.12.*"
+numpy = "*"
+pandas = ">=2.2,<3"
+scipy = "*"
+scikit-learn = "*"
+statsmodels = "*"
+pyarrow = "*"
+matplotlib-base = "*"
+seaborn = "*"
+tqdm = "*"
+# --- Python: clustering ---
+scanpy = "*"
+anndata = "*"
+leidenalg = "*"
+python-igraph = "*"
+umap-learn = "*"
+# --- Python: pathway and TF activity ---
+decoupler-py = ">=2"
+omnipath = "*"
+pydeseq2 = "*"
+# --- R core and Bioconductor ---
+r-base = "4.4.*"
+r-wgcna = "*"
+r-lme4 = "*"
+r-arrow = "*"
+"r-data.table" = "*"
+r-e1071 = "*"
+r-nnls = "*"
+bioconductor-limma = "*"
+bioconductor-edger = "*"
+bioconductor-deseq2 = "*"
+bioconductor-preprocesscore = "*"
+bioconductor-decoupler = "*"
+bioconductor-progeny = "*"
+r-immunedeconv = "*"
+# --- Command-line tools ---
+trust4 = "*"
+samtools = "*"
+bcftools = "*"
+plink2 = "*"
+pigz = "*"
+
+# ===== added in v2 =====
+# --- IOBR 2.2.4 (installed from the CRAN tarball in the Containerfile): its Imports ---
+r-cli = "*"
+r-rlang = "*"
+r-tidyverse = "*"            # dplyr, ggplot2, purrr, stringr, tibble, tidyr
+r-glmnet = "*"
+r-survival = "*"
+r-survminer = "*"
+bioconductor-gsva = "*"
+# --- needed by the IOBR methods we run (cibersort, quantiseq, epic, mcpcounter,
+#     xcell, estimate, timer, ips) ---
+r-limsolve = "*"
+r-pracma = "*"
+r-mass = "*"
+bioconductor-biocparallel = "*"
+r-foreach = "*"
+r-doparallel = "*"
+bioconductor-sva = "*"       # TIMER; also hidden-factor adjustment
+# --- plotting, ROC and gene-set packages ---
+r-ggpubr = "*"
+r-ggrepel = "*"
+r-rcolorbrewer = "*"
+r-proc = "*"
+r-patchwork = "*"
+bioconductor-fgsea = "*"
+bioconductor-enhancedvolcano = "*"
+"bioconductor-org.hs.eg.db" = "==3.20.0"   # Bioconductor 3.20 (R 4.4)
+# --- fastTopics 0.7-38 (installed from the CRAN tarball): its Imports and LinkingTo ---
+r-gtools = "*"
+r-quadprog = "*"
+r-irlba = "*"
+r-rtsne = "*"
+r-uwot = "*"
+r-ashr = "*"
+r-rcpp = ">=1.0.12"
+r-rcppparallel = ">=5.1.7"
+r-rcpparmadillo = "*"
+r-rhpcblasctl = "*"
+r-progress = "*"
+r-pbapply = "*"
+r-cowplot = "*"
+r-plotly = "*"
+r-reshape2 = "*"
+r-htmlwidgets = "*"
+# --- compilers: needed to build fastTopics (C++) from source ---
+compilers = "*"
+make = "*"
+# --- Jupyter kernels ---
+ipykernel = "*"
+r-irkernel = "*"
+# --- command-line tools ---
+bedtools = "*"
+parallel = "*"
+nano = "*"
+vim = "*"
+less = "*"
+procps-ng = "*"
+time = "*"
+pysam = "*"
+# --- liftOver and variancePartition: not used by the current pipeline ---
+ucsc-liftover = "*"          # hg19 -> hg38 coordinates
+bioconductor-variancepartition = "*"   # variance of each gene explained by batch, age, sex, ...
+
+# ===== added for the co-expression, TF-activity and glucose-curve prediction modules =====
+# Bioconductor 3.20 builds (R 4.4)
+bioconductor-viper = "==1.40.0"
+bioconductor-dorothea = "==1.18.0"
+"bioconductor-go.db" = "==3.20.0"
+bioconductor-annotationdbi = "==1.68.0"
+r-jsonlite = "*"
+# --- Imports of the CRAN-source packages fastFMM 1.0.1, cAIC4 1.1, lmeresampler 0.2.4 and of
+#     their CRAN-source dependencies HLMdiag 0.5.1, nlmeU 0.71.7 (see the Containerfile) ---
+r-dplyr = "*"
+r-magrittr = "*"
+r-matrix = "*"
+r-mgcv = "*"
+r-nlme = "*"
+r-lsei = "*"
+r-refund = "*"
+r-stringr = "*"
+r-mvtnorm = "*"
+r-ggplot2 = "*"
+r-gridextra = "*"
+r-rfast = "*"
+r-rlrsim = "*"
+r-ggdist = "*"
+r-purrr = "*"
+r-forcats = "*"
+r-statmod = "*"
+r-tidyr = "*"
+r-tibble = "*"
+r-tidyselect = "*"
+r-plyr = "*"
+r-janitor = "*"
+
+# ===== second environment: HERV quantification (Telescope) =====
+[feature.herv.dependencies]
+python = "3.10.*"
+telescope = "==1.0.3"
+# Telescope 1.0.3 (2020) calls np.int, removed in numpy 1.24 -> AttributeError at run time
+# (v2 smoke test, 2026-11-19, with numpy 1.26.4). Its bioconda build needs numpy >=1.23.1.
+numpy = ">=1.23.1,<1.24"
+samtools = "*"
+bowtie2 = "*"
+bedtools = "*"
+subread = "*"                # featureCounts, for the ERVmap loci
+umi_tools = "*"
+pysam = "*"
+
+# ===== third environment: regenie (GWAS with related people) =====
+# All regenie builds need boost-cpp 1.74 -> zstd 1.4 -> zlib 1.2, which conflicts
+# with the zlib 1.3 of the R/Bioconductor stack (first v2 lock, 2026-11-19).
+[feature.gwas.dependencies]
+regenie = "*"
+
+[environments]
+herv = { features = ["herv"], no-default-feature = true }
+gwas = { features = ["gwas"], no-default-feature = true }

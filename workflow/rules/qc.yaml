@@ -1,0 +1,66 @@
+# Module qc: library QC, one sample per person, sex checks, gene detectability.
+# Outputs in {results}/qc/, figures in {results}/figures/qc/.
+rules:
+  - name: qc_library_size
+    module: qc
+    script: scripts/qc/library_size.py
+    env: pheno
+    output: {library_stats: "{results}/qc/library_stats.csv"}
+    params: {key: ingest.key, spikein_regex: ingest.spikein_regex}
+
+  - name: qc_flags
+    module: qc
+    script: scripts/qc/qc_flags.py
+    env: analysis
+    input: {samples: "{results}/ingest/samples.csv", library_stats: "{results}/qc/library_stats.csv"}
+    output: {baseline_qc: "{results}/qc/baseline_qc.csv", analysable: "{results}/qc/analysable.csv",
+             thresholds: "{results}/qc/thresholds.csv", counts: "{results}/qc/counts.csv",
+             for_cgm: "{results}/qc/for_cgm.csv", fig: "{results}/figures/qc/qc.png"}
+    params: {key: ingest.key, baseline: ingest.baseline, n_mads: qc.n_mads, qc_rules: qc.qc_rules}
+
+  - name: qc_panel_counts
+    module: qc
+    script: scripts/qc/panel_counts.py
+    env: pheno
+    input: {analysable: "{results}/qc/analysable.csv"}
+    output: {panel_counts: "{results}/qc/panel_counts.csv"}
+    params: {key: ingest.key, female_genes: qc.female_genes, male_genes: qc.male_genes,
+             purity_genes: qc.purity_genes, biology_genes: qc.biology_genes}
+
+  - name: qc_sex_check
+    module: qc
+    script: scripts/qc/sex_check.py
+    env: analysis
+    input: {analysable: "{results}/qc/analysable.csv", panel_counts: "{results}/qc/panel_counts.csv"}
+    output: {sex_check: "{results}/qc/sex_check.csv"}
+    params: {female_genes: qc.female_genes, male_genes: qc.male_genes,
+             purity_genes: qc.purity_genes, biology_genes: qc.biology_genes}
+
+  - name: qc_detectability
+    module: qc
+    script: scripts/qc/detectability.py
+    env: analysis
+    input: {panel_counts: "{results}/qc/panel_counts.csv"}
+    output: {detectability: "{results}/qc/detectability.csv"}
+    params: {purity_genes: qc.purity_genes, biology_genes: qc.biology_genes, robust_median: qc.robust_median}
+
+  - name: qc_feasibility
+    module: qc
+    script: scripts/qc/feasibility.py
+    env: analysis
+    input: {baseline_qc: "{results}/qc/baseline_qc.csv", sex_check: "{results}/qc/sex_check.csv",
+            detectability: "{results}/qc/detectability.csv", analysable: "{results}/qc/analysable.csv",
+            panel_counts: "{results}/qc/panel_counts.csv", ingest_counts: "{results}/ingest/counts.csv",
+            qc_counts: "{results}/qc/counts.csv", thresholds: "{results}/qc/thresholds.csv"}
+    output: {slide: "{results}/figures/qc/slide.png", purity: "{results}/figures/qc/purity.png"}
+    params: {core_genes: qc.core_genes, max_qc_fail: qc.max_qc_fail, max_sex_mismatch: qc.max_sex_mismatch,
+             robust_median: qc.robust_median, biology_genes: qc.biology_genes, purity_genes: qc.purity_genes}
+
+  - name: qc_dna_sex
+    module: qc
+    script: scripts/qc/dna_sex.py
+    env: analysis
+    input: {sex_check: "{results}/qc/sex_check.csv", keep: "{results}/expression/keep.csv",
+            genetics: "{results}/ingest/genetics.csv"}
+    output: {dna_sex: "{results}/qc/dna_sex.csv"}
+    params: {dna_sex_coding: qc.dna_sex_coding}

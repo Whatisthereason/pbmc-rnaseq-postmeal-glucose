@@ -1,0 +1,134 @@
+# Analysis container for cgm_pbmc, version 2 (CBIO7102).
+# Build with build.sh (Podman); run in the Pheno.AI TRE with Docker or Podman.
+# Everything that would otherwise download at run time is fetched HERE, at
+# build time, and checked against pinned sha256 sums (pins/). The image then
+# works with no network (the TRE has none).
+#
+# Stages:
+#   pixi  - pixi only (base of the build stage)
+#   build - installs both locked environments, CRAN-source packages, resources
+#   final - slim runtime image
+
+ARG BASE=docker.io/library/ubuntu:24.04
+
+# ---------------------------------------------------------------- pixi
+FROM ${BASE} AS pixi
+ARG PIXI_VERSION=v0.84.2
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl \
+ && rm -rf /var/lib/apt/lists/*
+RUN curl -fsSL "https://github.com/prefix-dev/pixi/releases/download/${PIXI_VERSION}/pixi-x86_64-unknown-linux-musl.tar.gz" \
+    | tar -xz -C /usr/local/bin pixi \
+ && pixi --version
+
+# ---------------------------------------------------------------- build
+FROM pixi AS build
+WORKDIR /opt/cgm
+COPY pixi.toml pixi.lock ./
+
+# 1. Both environments. Post-link scripts must run: Bioconductor data packages
+#    (GenomeInfoDbData, GO.db, org.Hs.eg.db) install their data in them.
+#    The package cache is a build-cache mount: it stays on the build machine between
+#    builds (not in the image), so a rebuild after adding one package re-uses the
+#    ~3-4 GB already downloaded. Remove it with: podman image prune --build-cache
+RUN --mount=type=cache,target=/root/.cache/rattler \
+    pixi config set --local run-post-link-scripts insecure \
+ && pixi install --locked --all
+RUN pixi run Rscript -e 'for (p in c("GenomeInfoDbData","GO.db","org.Hs.eg.db")) if (!requireNamespace(p, quietly=TRUE)) stop("missing R data package: ", p); cat("R data packages ok\n")'
+
+# 2. R packages not on conda, from pinned CRAN tarballs (sha256 checked).
+#    pins/cran.sha256 lists them in install order (dependencies first): IOBR, fastTopics,
+#    then fastFMM with its CRAN-only dependencies diagonals, nlmeU, HLMdiag, lmeresampler, cAIC4.
+#    R CMD INSTALL fails if any dependency is missing, so the conda list is complete.
+COPY pins/cran.sha256 /opt/cgm/pins/cran.sha256
+RUN mkdir -p /tmp/cran && cd /tmp/cran \
+ && for f in $(awk '{print $2}' /opt/cgm/pins/cran.sha256); do p=${f%%_*}; \
+      curl -fsSL -o $f https://cran.r-project.org/src/contrib/$f \
+      || curl -fsSL -o $f https://cran.r-project.org/src/contrib/Archive/$p/$f; done \
+ && sha256sum -c /opt/cgm/pins/cran.sha256 \
+ && for f in $(awk '{print $2}' /opt/cgm/pins/cran.sha256); do \
+      MAKEFLAGS="-j4" pixi run --manifest-path /opt/cgm/pixi.toml R CMD INSTALL $f; done \
+ && cd / && rm -rf /tmp/cran
+
+# 3. IOBR data cache. IOBR 2.2.4 downloads signatures (LM22, BRef/TRef, xCell,
+#    quanTIseq, ESTIMATE, TIMER, IPS data) at first use; there is no internet in
+#    the TRE, so the 12 files are fetched now and IOBR is pointed at them.
+COPY pins/iobr_data.sha256 /opt/cgm/pins/iobr_data.sha256
+RUN mkdir -p /opt/cgm/resources/iobr_cache && cd /opt/cgm/resources/iobr_cache \
+ && for f in $(awk '{print $2}' /opt/cgm/pins/iobr_data.sha256); do \
+      curl -fsSL -o "$f" "https://github.com/IOBR/IOBR/releases/download/data-v1.0/$f"; done \
+ && sha256sum -c /opt/cgm/pins/iobr_data.sha256 \
+ && install -m 0644 /opt/cgm/pins/iobr_data.sha256 SHA256SUMS \
+ && echo 'options(IOBR.cache_dir = "/opt/cgm/resources/iobr_cache")' \
+      >> /opt/cgm/.pixi/envs/default/lib/R/etc/Rprofile.site
+
+# 4. Resources: PROGENy, CollecTRI, DoRothEA (OmniPath) and TRUST4 references.
+COPY fetch_resources.py /opt/cgm/fetch_resources.py
+RUN pixi run python /opt/cgm/fetch_resources.py /opt/cgm/resources
+ARG TRUST4_REF=https://raw.githubusercontent.com/liulab-dfci/TRUST4/master
+RUN mkdir -p /opt/cgm/resources/trust4 \
+ && curl -fsSL "${TRUST4_REF}/hg38_bcrtcr.fa"  -o /opt/cgm/resources/trust4/hg38_bcrtcr.fa \
+ && curl -fsSL "${TRUST4_REF}/human_IMGT+C.fa" -o "/opt/cgm/resources/trust4/human_IMGT+C.fa" \
+ && cd /opt/cgm/resources/trust4 && sha256sum *.fa > SHA256SUMS
+
+# 5. HERV resources, pinned commits:
+#    Telescope annotation HERV_rmsk.hg38.v2 (14,968 loci, "chr" names; git-LFS file)
+#    and the ERVmap locus list (3,220 loci, names WITHOUT "chr").
+ARG TELESCOPE_DB=a8a282b1f1161a6a2ee5604b8037e45e31048bd6
+ARG ERVMAP=b282adb3ef385dd01b89ce58fd9a9879f800dd90
+COPY pins/herv.sha256 /opt/cgm/pins/herv.sha256
+RUN mkdir -p /opt/cgm/resources/herv && cd /opt/cgm/resources/herv \
+ && curl -fsSL -o transcripts.gtf "https://media.githubusercontent.com/media/mlbendall/telescope_annotation_db/${TELESCOPE_DB}/builds/HERV_rmsk.hg38.v2/transcripts.gtf" \
+ && curl -fsSL -o families.tsv "https://raw.githubusercontent.com/mlbendall/telescope_annotation_db/${TELESCOPE_DB}/builds/HERV_rmsk.hg38.v2/families.tsv" \
+ && curl -fsSL -o ERVmap.bed "https://raw.githubusercontent.com/mtokuyama/ERVmap/${ERVMAP}/ref/ERVmap.bed" \
+ && sha256sum -c /opt/cgm/pins/herv.sha256 \
+ && install -m 0644 /opt/cgm/pins/herv.sha256 SHA256SUMS
+
+# 5b. liftOver chain hg19 -> hg38 (not used by the current pipeline). Not pinned in
+#     advance (UCSC file); its sha256 is recorded in the image.
+RUN mkdir -p /opt/cgm/resources/liftover && cd /opt/cgm/resources/liftover \
+ && curl -fsSL -o hg19ToHg38.over.chain.gz https://hgdownload.soe.ucsc.edu/goldenPath/hg19/liftOver/hg19ToHg38.over.chain.gz \
+ && sha256sum hg19ToHg38.over.chain.gz > SHA256SUMS
+
+# 6. R kernel for notebooks (Python kernel comes with ipykernel).
+RUN pixi run R -q -e 'IRkernel::installspec(user = FALSE, prefix = "/opt/cgm/.pixi/envs/default")'
+
+# 7. Activation scripts and package lists for both environments.
+RUN pixi shell-hook -s bash > /opt/cgm/activate.sh \
+ && pixi shell-hook -e herv -s bash > /opt/cgm/activate_herv.sh \
+ && pixi shell-hook -e gwas -s bash > /opt/cgm/activate_gwas.sh \
+ && { pixi list; echo; echo "### R packages installed from CRAN source"; \
+      pixi run Rscript -e 'for (f in read.table("/opt/cgm/pins/cran.sha256")$V2) { p <- sub("_.*", "", f); cat(p, as.character(packageVersion(p)), "\n") }'; } > /opt/cgm/package_list.txt \
+ && pixi list -e herv > /opt/cgm/package_list_herv.txt \
+ && pixi list -e gwas > /opt/cgm/package_list_gwas.txt
+
+# ---------------------------------------------------------------- final
+FROM ${BASE} AS final
+LABEL org.opencontainers.image.title="cgm-pbmc" \
+      org.opencontainers.image.version="2" \
+      org.opencontainers.image.description="CBIO7102 PBMC RNA-seq x CGM analysis environment v2 (Python 3.12 + R 4.4; env herv: Python 3.10 + Telescope; env gwas: regenie)"
+# Same paths as in the build stage, because conda environments are not relocatable.
+COPY --from=build /opt/cgm/.pixi/envs/default /opt/cgm/.pixi/envs/default
+COPY --from=build /opt/cgm/.pixi/envs/herv    /opt/cgm/.pixi/envs/herv
+COPY --from=build /opt/cgm/.pixi/envs/gwas    /opt/cgm/.pixi/envs/gwas
+COPY --from=build /opt/cgm/activate.sh /opt/cgm/activate_herv.sh /opt/cgm/activate_gwas.sh /opt/cgm/package_list.txt /opt/cgm/package_list_herv.txt /opt/cgm/package_list_gwas.txt /opt/cgm/
+COPY --from=build /opt/cgm/resources /opt/cgm/resources
+COPY entrypoint.sh /usr/local/bin/entrypoint.sh
+COPY herv.sh /usr/local/bin/herv
+COPY gwas.sh /usr/local/bin/gwas
+COPY smoke_test.sh smoke_test.R /opt/cgm/
+# COPY keeps the build machine's file modes (rw-rw----), so set modes for every copied file
+# that the non-root user of the TRE must read or run.
+RUN chmod 0755 /usr/local/bin/entrypoint.sh /usr/local/bin/herv /usr/local/bin/gwas /opt/cgm/smoke_test.sh \
+ && chmod 0644 /opt/cgm/smoke_test.R \
+ && mkdir -p /tmp/home && chmod 1777 /tmp/home
+# Writable caches when the container runs as a non-root user (--user)
+ENV LANG=C.UTF-8 \
+    HOME=/tmp/home \
+    MPLCONFIGDIR=/tmp/home/mpl \
+    NUMBA_CACHE_DIR=/tmp/home/numba \
+    CGM_RESOURCES=/opt/cgm/resources \
+    EDITOR=vim
+WORKDIR /work
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
+CMD ["bash"]

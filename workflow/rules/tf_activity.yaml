@@ -1,0 +1,420 @@
+# Rules of module tf_activity: transcription-factor activity per person (VIPER with a DoRothEA regulon) from the
+# coexpression module's log2 normalised-count matrices, and whether activity PCs add to the baseline glucose-curve prediction.
+# As in the co-author's earlier analysis, adapted to this pipeline. Paths: {results} is a key
+# of paths: in config.yaml; params are dotted keys (section tf_activity:, and prediction: for shared values).
+rules:
+  - name: tf_activity_dorothea              # installed DoRothEA snapshot (the only step needing the dorothea package)
+    module: tf_activity
+    script: scripts/tf_activity/dorothea.R
+    env: analysis
+    output: {snapshot: "{results}/tf_activity/dorothea_human_snapshot.csv"}
+
+  - name: tf_activity_regulon               # gene scaling, common background, signed regulon and its coverage
+    module: tf_activity
+    script: scripts/tf_activity/regulon.R
+    env: analysis
+    input:
+      original: "{results}/coexpression/expression_log.csv.gz"         # log2(count / size factor + 1), people x genes
+      batch_adjusted: "{results}/coexpression/expression_adjusted.csv.gz"  # the same with sequencing batch removed
+      gene_qc: "{results}/coexpression/gene_qc.csv"
+      sample_qc: "{results}/coexpression/sample_qc.csv"
+      snapshot: "{results}/tf_activity/dorothea_human_snapshot.csv"
+    output: &tf_regulon
+      scaling: "{results}/tf_activity/gene_signature_scaling.csv"
+      coverage: "{results}/tf_activity/regulon_coverage.csv"
+      audit: "{results}/tf_activity/regulon_target_audit.csv"
+    params: {minimum_gene_sd: tf_activity.minimum_gene_sd, min_targets: tf_activity.min_targets,
+             confidence_levels: tf_activity.confidence_levels, low_coverage_fraction: tf_activity.low_coverage_fraction}
+
+  - name: tf_activity_viper                 # VIPER scores, both expression variants
+    module: tf_activity
+    script: scripts/tf_activity/viper.R
+    env: analysis
+    input:
+      <<: *tf_regulon
+      original: "{results}/coexpression/expression_log.csv.gz"
+      batch_adjusted: "{results}/coexpression/expression_adjusted.csv.gz"
+      gene_qc: "{results}/coexpression/gene_qc.csv"
+      sample_qc: "{results}/coexpression/sample_qc.csv"
+    output:
+      original: "{results}/tf_activity/viper_activity_original.csv"
+      batch_adjusted: "{results}/tf_activity/viper_activity_batch_adjusted.csv"
+      warnings: "{results}/tf_activity/viper_warnings.csv"
+    params: {min_targets: tf_activity.min_targets, sample_chunk_size: tf_activity.sample_chunk_size}
+
+  - name: tf_activity_diagnostics           # batch/visit/RNA-quality associations, variant agreement, activity PCA
+    module: tf_activity
+    script: scripts/tf_activity/diagnostics.R
+    env: analysis
+    input:
+      original: "{results}/tf_activity/viper_activity_original.csv"
+      batch_adjusted: "{results}/tf_activity/viper_activity_batch_adjusted.csv"
+      analysable: "{results}/qc/analysable.csv"   # batch, pool, research_stage, library_size, n_genes_detected
+    output:
+      summary: "{results}/tf_activity/activity_summary.csv"
+      sample_qc: "{results}/tf_activity/activity_sample_qc.csv"
+      associations: "{results}/tf_activity/activity_technical_associations.csv"
+      pca_variance: "{results}/tf_activity/activity_pca_variance.csv"
+      pca_scores_original: "{results}/tf_activity/activity_pca_scores_original.csv"
+      pca_scores_batch_adjusted: "{results}/tf_activity/activity_pca_scores_batch_adjusted.csv"
+      pca_loadings_original: "{results}/tf_activity/activity_pca_loadings_original.csv"
+      pca_loadings_batch_adjusted: "{results}/tf_activity/activity_pca_loadings_batch_adjusted.csv"
+      comparison: "{results}/tf_activity/activity_variant_comparison.csv"
+      fig_pca: "{results}/figures/tf_activity/activity_pca.png"
+    params: {minimum_gene_sd: tf_activity.minimum_gene_sd, diagnostic_pcs: tf_activity.diagnostic_pcs}
+
+  # ---- nested prediction: inner folds, 15 tuning tasks, choice of PCs, 5 final outer-fold fits, evaluation
+  - name: tf_activity_inner_folds           # inner folds inside each outer training set
+    module: tf_activity
+    script: scripts/tf_activity/inner_folds.py
+    env: analysis
+    input: {participant_folds: "{results}/prediction/m0/participant_folds.csv"}
+    output: {assignments: "{results}/tf_activity/nested/task_assignments.csv", summary: "{results}/tf_activity/nested/outer_fold_summary.csv"}
+    params: {folds: prediction.folds, inner_folds: tf_activity.inner_folds, seed: tf_activity.inner_seed,
+             attempts: tf_activity.inner_fold_attempts}
+
+  - name: tf_activity_nested_o1_i1       # tuning task: outer fold 1, inner fold 1
+    module: tf_activity
+    script: scripts/tf_activity/nested_task.R
+    env: analysis
+    input: &tf_nested_in
+      model_input: "{results}/prediction/m0/model_input.csv"
+      participant_folds: "{results}/prediction/m0/participant_folds.csv"
+      assignments: "{results}/tf_activity/nested/task_assignments.csv"
+      gene_qc: "{results}/coexpression/gene_qc.csv"
+      sample_qc: "{results}/coexpression/sample_qc.csv"
+      original: "{results}/coexpression/expression_log.csv.gz"
+      batch_adjusted: "{results}/coexpression/expression_adjusted.csv.gz"
+      coverage: "{results}/tf_activity/regulon_coverage.csv"
+      audit: "{results}/tf_activity/regulon_target_audit.csv"
+    output:
+      {predictions: "{results}/tf_activity/nested/outer_01_inner_01_predictions.csv",
+       covariate_scaling: "{results}/tf_activity/nested/outer_01_inner_01_covariate_scaling.csv", gene_scaling: "{results}/tf_activity/nested/outer_01_inner_01_gene_scaling.csv",
+       pca_summary: "{results}/tf_activity/nested/outer_01_inner_01_pca_summary.csv", fit_diagnostics: "{results}/tf_activity/nested/outer_01_inner_01_fit_diagnostics.csv",
+       design_audit: "{results}/tf_activity/nested/outer_01_inner_01_design_audit.csv", warnings: "{results}/tf_activity/nested/outer_01_inner_01_warnings.csv",
+       fitted: "{results}/tf_activity/nested/outer_01_inner_01_fitted_pipeline.rds"}
+    params: {<<: &tf_nested_params {variants: tf_activity.variants, component_grid: tf_activity.component_grid,
+             minimum_gene_sd: tf_activity.minimum_gene_sd, min_targets: tf_activity.min_targets,
+             sample_chunk_size: tf_activity.sample_chunk_size, fui_seed: prediction.fold_seed,
+             pca_rank_tol: tf_activity.pca_rank_tol, pointwise_tol: tf_activity.pointwise_tol,
+             scalar_tol: tf_activity.scalar_tol, singular_tol: tf_activity.singular_tol},
+             outer: tf_activity.outer_numbers.o1, inner: tf_activity.inner_numbers.i1}
+
+  - name: tf_activity_nested_o1_i2       # tuning task: outer fold 1, inner fold 2
+    module: tf_activity
+    script: scripts/tf_activity/nested_task.R
+    env: analysis
+    input: *tf_nested_in
+    output:
+      {predictions: "{results}/tf_activity/nested/outer_01_inner_02_predictions.csv",
+       covariate_scaling: "{results}/tf_activity/nested/outer_01_inner_02_covariate_scaling.csv", gene_scaling: "{results}/tf_activity/nested/outer_01_inner_02_gene_scaling.csv",
+       pca_summary: "{results}/tf_activity/nested/outer_01_inner_02_pca_summary.csv", fit_diagnostics: "{results}/tf_activity/nested/outer_01_inner_02_fit_diagnostics.csv",
+       design_audit: "{results}/tf_activity/nested/outer_01_inner_02_design_audit.csv", warnings: "{results}/tf_activity/nested/outer_01_inner_02_warnings.csv",
+       fitted: "{results}/tf_activity/nested/outer_01_inner_02_fitted_pipeline.rds"}
+    params: {<<: *tf_nested_params, outer: tf_activity.outer_numbers.o1, inner: tf_activity.inner_numbers.i2}
+
+  - name: tf_activity_nested_o1_i3       # tuning task: outer fold 1, inner fold 3
+    module: tf_activity
+    script: scripts/tf_activity/nested_task.R
+    env: analysis
+    input: *tf_nested_in
+    output:
+      {predictions: "{results}/tf_activity/nested/outer_01_inner_03_predictions.csv",
+       covariate_scaling: "{results}/tf_activity/nested/outer_01_inner_03_covariate_scaling.csv", gene_scaling: "{results}/tf_activity/nested/outer_01_inner_03_gene_scaling.csv",
+       pca_summary: "{results}/tf_activity/nested/outer_01_inner_03_pca_summary.csv", fit_diagnostics: "{results}/tf_activity/nested/outer_01_inner_03_fit_diagnostics.csv",
+       design_audit: "{results}/tf_activity/nested/outer_01_inner_03_design_audit.csv", warnings: "{results}/tf_activity/nested/outer_01_inner_03_warnings.csv",
+       fitted: "{results}/tf_activity/nested/outer_01_inner_03_fitted_pipeline.rds"}
+    params: {<<: *tf_nested_params, outer: tf_activity.outer_numbers.o1, inner: tf_activity.inner_numbers.i3}
+
+  - name: tf_activity_nested_o2_i1       # tuning task: outer fold 2, inner fold 1
+    module: tf_activity
+    script: scripts/tf_activity/nested_task.R
+    env: analysis
+    input: *tf_nested_in
+    output:
+      {predictions: "{results}/tf_activity/nested/outer_02_inner_01_predictions.csv",
+       covariate_scaling: "{results}/tf_activity/nested/outer_02_inner_01_covariate_scaling.csv", gene_scaling: "{results}/tf_activity/nested/outer_02_inner_01_gene_scaling.csv",
+       pca_summary: "{results}/tf_activity/nested/outer_02_inner_01_pca_summary.csv", fit_diagnostics: "{results}/tf_activity/nested/outer_02_inner_01_fit_diagnostics.csv",
+       design_audit: "{results}/tf_activity/nested/outer_02_inner_01_design_audit.csv", warnings: "{results}/tf_activity/nested/outer_02_inner_01_warnings.csv",
+       fitted: "{results}/tf_activity/nested/outer_02_inner_01_fitted_pipeline.rds"}
+    params: {<<: *tf_nested_params, outer: tf_activity.outer_numbers.o2, inner: tf_activity.inner_numbers.i1}
+
+  - name: tf_activity_nested_o2_i2       # tuning task: outer fold 2, inner fold 2
+    module: tf_activity
+    script: scripts/tf_activity/nested_task.R
+    env: analysis
+    input: *tf_nested_in
+    output:
+      {predictions: "{results}/tf_activity/nested/outer_02_inner_02_predictions.csv",
+       covariate_scaling: "{results}/tf_activity/nested/outer_02_inner_02_covariate_scaling.csv", gene_scaling: "{results}/tf_activity/nested/outer_02_inner_02_gene_scaling.csv",
+       pca_summary: "{results}/tf_activity/nested/outer_02_inner_02_pca_summary.csv", fit_diagnostics: "{results}/tf_activity/nested/outer_02_inner_02_fit_diagnostics.csv",
+       design_audit: "{results}/tf_activity/nested/outer_02_inner_02_design_audit.csv", warnings: "{results}/tf_activity/nested/outer_02_inner_02_warnings.csv",
+       fitted: "{results}/tf_activity/nested/outer_02_inner_02_fitted_pipeline.rds"}
+    params: {<<: *tf_nested_params, outer: tf_activity.outer_numbers.o2, inner: tf_activity.inner_numbers.i2}
+
+  - name: tf_activity_nested_o2_i3       # tuning task: outer fold 2, inner fold 3
+    module: tf_activity
+    script: scripts/tf_activity/nested_task.R
+    env: analysis
+    input: *tf_nested_in
+    output:
+      {predictions: "{results}/tf_activity/nested/outer_02_inner_03_predictions.csv",
+       covariate_scaling: "{results}/tf_activity/nested/outer_02_inner_03_covariate_scaling.csv", gene_scaling: "{results}/tf_activity/nested/outer_02_inner_03_gene_scaling.csv",
+       pca_summary: "{results}/tf_activity/nested/outer_02_inner_03_pca_summary.csv", fit_diagnostics: "{results}/tf_activity/nested/outer_02_inner_03_fit_diagnostics.csv",
+       design_audit: "{results}/tf_activity/nested/outer_02_inner_03_design_audit.csv", warnings: "{results}/tf_activity/nested/outer_02_inner_03_warnings.csv",
+       fitted: "{results}/tf_activity/nested/outer_02_inner_03_fitted_pipeline.rds"}
+    params: {<<: *tf_nested_params, outer: tf_activity.outer_numbers.o2, inner: tf_activity.inner_numbers.i3}
+
+  - name: tf_activity_nested_o3_i1       # tuning task: outer fold 3, inner fold 1
+    module: tf_activity
+    script: scripts/tf_activity/nested_task.R
+    env: analysis
+    input: *tf_nested_in
+    output:
+      {predictions: "{results}/tf_activity/nested/outer_03_inner_01_predictions.csv",
+       covariate_scaling: "{results}/tf_activity/nested/outer_03_inner_01_covariate_scaling.csv", gene_scaling: "{results}/tf_activity/nested/outer_03_inner_01_gene_scaling.csv",
+       pca_summary: "{results}/tf_activity/nested/outer_03_inner_01_pca_summary.csv", fit_diagnostics: "{results}/tf_activity/nested/outer_03_inner_01_fit_diagnostics.csv",
+       design_audit: "{results}/tf_activity/nested/outer_03_inner_01_design_audit.csv", warnings: "{results}/tf_activity/nested/outer_03_inner_01_warnings.csv",
+       fitted: "{results}/tf_activity/nested/outer_03_inner_01_fitted_pipeline.rds"}
+    params: {<<: *tf_nested_params, outer: tf_activity.outer_numbers.o3, inner: tf_activity.inner_numbers.i1}
+
+  - name: tf_activity_nested_o3_i2       # tuning task: outer fold 3, inner fold 2
+    module: tf_activity
+    script: scripts/tf_activity/nested_task.R
+    env: analysis
+    input: *tf_nested_in
+    output:
+      {predictions: "{results}/tf_activity/nested/outer_03_inner_02_predictions.csv",
+       covariate_scaling: "{results}/tf_activity/nested/outer_03_inner_02_covariate_scaling.csv", gene_scaling: "{results}/tf_activity/nested/outer_03_inner_02_gene_scaling.csv",
+       pca_summary: "{results}/tf_activity/nested/outer_03_inner_02_pca_summary.csv", fit_diagnostics: "{results}/tf_activity/nested/outer_03_inner_02_fit_diagnostics.csv",
+       design_audit: "{results}/tf_activity/nested/outer_03_inner_02_design_audit.csv", warnings: "{results}/tf_activity/nested/outer_03_inner_02_warnings.csv",
+       fitted: "{results}/tf_activity/nested/outer_03_inner_02_fitted_pipeline.rds"}
+    params: {<<: *tf_nested_params, outer: tf_activity.outer_numbers.o3, inner: tf_activity.inner_numbers.i2}
+
+  - name: tf_activity_nested_o3_i3       # tuning task: outer fold 3, inner fold 3
+    module: tf_activity
+    script: scripts/tf_activity/nested_task.R
+    env: analysis
+    input: *tf_nested_in
+    output:
+      {predictions: "{results}/tf_activity/nested/outer_03_inner_03_predictions.csv",
+       covariate_scaling: "{results}/tf_activity/nested/outer_03_inner_03_covariate_scaling.csv", gene_scaling: "{results}/tf_activity/nested/outer_03_inner_03_gene_scaling.csv",
+       pca_summary: "{results}/tf_activity/nested/outer_03_inner_03_pca_summary.csv", fit_diagnostics: "{results}/tf_activity/nested/outer_03_inner_03_fit_diagnostics.csv",
+       design_audit: "{results}/tf_activity/nested/outer_03_inner_03_design_audit.csv", warnings: "{results}/tf_activity/nested/outer_03_inner_03_warnings.csv",
+       fitted: "{results}/tf_activity/nested/outer_03_inner_03_fitted_pipeline.rds"}
+    params: {<<: *tf_nested_params, outer: tf_activity.outer_numbers.o3, inner: tf_activity.inner_numbers.i3}
+
+  - name: tf_activity_nested_o4_i1       # tuning task: outer fold 4, inner fold 1
+    module: tf_activity
+    script: scripts/tf_activity/nested_task.R
+    env: analysis
+    input: *tf_nested_in
+    output:
+      {predictions: "{results}/tf_activity/nested/outer_04_inner_01_predictions.csv",
+       covariate_scaling: "{results}/tf_activity/nested/outer_04_inner_01_covariate_scaling.csv", gene_scaling: "{results}/tf_activity/nested/outer_04_inner_01_gene_scaling.csv",
+       pca_summary: "{results}/tf_activity/nested/outer_04_inner_01_pca_summary.csv", fit_diagnostics: "{results}/tf_activity/nested/outer_04_inner_01_fit_diagnostics.csv",
+       design_audit: "{results}/tf_activity/nested/outer_04_inner_01_design_audit.csv", warnings: "{results}/tf_activity/nested/outer_04_inner_01_warnings.csv",
+       fitted: "{results}/tf_activity/nested/outer_04_inner_01_fitted_pipeline.rds"}
+    params: {<<: *tf_nested_params, outer: tf_activity.outer_numbers.o4, inner: tf_activity.inner_numbers.i1}
+
+  - name: tf_activity_nested_o4_i2       # tuning task: outer fold 4, inner fold 2
+    module: tf_activity
+    script: scripts/tf_activity/nested_task.R
+    env: analysis
+    input: *tf_nested_in
+    output:
+      {predictions: "{results}/tf_activity/nested/outer_04_inner_02_predictions.csv",
+       covariate_scaling: "{results}/tf_activity/nested/outer_04_inner_02_covariate_scaling.csv", gene_scaling: "{results}/tf_activity/nested/outer_04_inner_02_gene_scaling.csv",
+       pca_summary: "{results}/tf_activity/nested/outer_04_inner_02_pca_summary.csv", fit_diagnostics: "{results}/tf_activity/nested/outer_04_inner_02_fit_diagnostics.csv",
+       design_audit: "{results}/tf_activity/nested/outer_04_inner_02_design_audit.csv", warnings: "{results}/tf_activity/nested/outer_04_inner_02_warnings.csv",
+       fitted: "{results}/tf_activity/nested/outer_04_inner_02_fitted_pipeline.rds"}
+    params: {<<: *tf_nested_params, outer: tf_activity.outer_numbers.o4, inner: tf_activity.inner_numbers.i2}
+
+  - name: tf_activity_nested_o4_i3       # tuning task: outer fold 4, inner fold 3
+    module: tf_activity
+    script: scripts/tf_activity/nested_task.R
+    env: analysis
+    input: *tf_nested_in
+    output:
+      {predictions: "{results}/tf_activity/nested/outer_04_inner_03_predictions.csv",
+       covariate_scaling: "{results}/tf_activity/nested/outer_04_inner_03_covariate_scaling.csv", gene_scaling: "{results}/tf_activity/nested/outer_04_inner_03_gene_scaling.csv",
+       pca_summary: "{results}/tf_activity/nested/outer_04_inner_03_pca_summary.csv", fit_diagnostics: "{results}/tf_activity/nested/outer_04_inner_03_fit_diagnostics.csv",
+       design_audit: "{results}/tf_activity/nested/outer_04_inner_03_design_audit.csv", warnings: "{results}/tf_activity/nested/outer_04_inner_03_warnings.csv",
+       fitted: "{results}/tf_activity/nested/outer_04_inner_03_fitted_pipeline.rds"}
+    params: {<<: *tf_nested_params, outer: tf_activity.outer_numbers.o4, inner: tf_activity.inner_numbers.i3}
+
+  - name: tf_activity_nested_o5_i1       # tuning task: outer fold 5, inner fold 1
+    module: tf_activity
+    script: scripts/tf_activity/nested_task.R
+    env: analysis
+    input: *tf_nested_in
+    output:
+      {predictions: "{results}/tf_activity/nested/outer_05_inner_01_predictions.csv",
+       covariate_scaling: "{results}/tf_activity/nested/outer_05_inner_01_covariate_scaling.csv", gene_scaling: "{results}/tf_activity/nested/outer_05_inner_01_gene_scaling.csv",
+       pca_summary: "{results}/tf_activity/nested/outer_05_inner_01_pca_summary.csv", fit_diagnostics: "{results}/tf_activity/nested/outer_05_inner_01_fit_diagnostics.csv",
+       design_audit: "{results}/tf_activity/nested/outer_05_inner_01_design_audit.csv", warnings: "{results}/tf_activity/nested/outer_05_inner_01_warnings.csv",
+       fitted: "{results}/tf_activity/nested/outer_05_inner_01_fitted_pipeline.rds"}
+    params: {<<: *tf_nested_params, outer: tf_activity.outer_numbers.o5, inner: tf_activity.inner_numbers.i1}
+
+  - name: tf_activity_nested_o5_i2       # tuning task: outer fold 5, inner fold 2
+    module: tf_activity
+    script: scripts/tf_activity/nested_task.R
+    env: analysis
+    input: *tf_nested_in
+    output:
+      {predictions: "{results}/tf_activity/nested/outer_05_inner_02_predictions.csv",
+       covariate_scaling: "{results}/tf_activity/nested/outer_05_inner_02_covariate_scaling.csv", gene_scaling: "{results}/tf_activity/nested/outer_05_inner_02_gene_scaling.csv",
+       pca_summary: "{results}/tf_activity/nested/outer_05_inner_02_pca_summary.csv", fit_diagnostics: "{results}/tf_activity/nested/outer_05_inner_02_fit_diagnostics.csv",
+       design_audit: "{results}/tf_activity/nested/outer_05_inner_02_design_audit.csv", warnings: "{results}/tf_activity/nested/outer_05_inner_02_warnings.csv",
+       fitted: "{results}/tf_activity/nested/outer_05_inner_02_fitted_pipeline.rds"}
+    params: {<<: *tf_nested_params, outer: tf_activity.outer_numbers.o5, inner: tf_activity.inner_numbers.i2}
+
+  - name: tf_activity_nested_o5_i3       # tuning task: outer fold 5, inner fold 3
+    module: tf_activity
+    script: scripts/tf_activity/nested_task.R
+    env: analysis
+    input: *tf_nested_in
+    output:
+      {predictions: "{results}/tf_activity/nested/outer_05_inner_03_predictions.csv",
+       covariate_scaling: "{results}/tf_activity/nested/outer_05_inner_03_covariate_scaling.csv", gene_scaling: "{results}/tf_activity/nested/outer_05_inner_03_gene_scaling.csv",
+       pca_summary: "{results}/tf_activity/nested/outer_05_inner_03_pca_summary.csv", fit_diagnostics: "{results}/tf_activity/nested/outer_05_inner_03_fit_diagnostics.csv",
+       design_audit: "{results}/tf_activity/nested/outer_05_inner_03_design_audit.csv", warnings: "{results}/tf_activity/nested/outer_05_inner_03_warnings.csv",
+       fitted: "{results}/tf_activity/nested/outer_05_inner_03_fitted_pipeline.rds"}
+    params: {<<: *tf_nested_params, outer: tf_activity.outer_numbers.o5, inner: tf_activity.inner_numbers.i3}
+
+  - name: tf_activity_select                # PCs per outer fold and variant from inner curve MSE
+    module: tf_activity
+    script: scripts/tf_activity/select_components.py
+    env: analysis
+    input:
+      model_input: "{results}/prediction/m0/model_input.csv"
+      participant_folds: "{results}/prediction/m0/participant_folds.csv"
+      o1_i1: "{results}/tf_activity/nested/outer_01_inner_01_predictions.csv"
+      o1_i2: "{results}/tf_activity/nested/outer_01_inner_02_predictions.csv"
+      o1_i3: "{results}/tf_activity/nested/outer_01_inner_03_predictions.csv"
+      o2_i1: "{results}/tf_activity/nested/outer_02_inner_01_predictions.csv"
+      o2_i2: "{results}/tf_activity/nested/outer_02_inner_02_predictions.csv"
+      o2_i3: "{results}/tf_activity/nested/outer_02_inner_03_predictions.csv"
+      o3_i1: "{results}/tf_activity/nested/outer_03_inner_01_predictions.csv"
+      o3_i2: "{results}/tf_activity/nested/outer_03_inner_02_predictions.csv"
+      o3_i3: "{results}/tf_activity/nested/outer_03_inner_03_predictions.csv"
+      o4_i1: "{results}/tf_activity/nested/outer_04_inner_01_predictions.csv"
+      o4_i2: "{results}/tf_activity/nested/outer_04_inner_02_predictions.csv"
+      o4_i3: "{results}/tf_activity/nested/outer_04_inner_03_predictions.csv"
+      o5_i1: "{results}/tf_activity/nested/outer_05_inner_01_predictions.csv"
+      o5_i2: "{results}/tf_activity/nested/outer_05_inner_02_predictions.csv"
+      o5_i3: "{results}/tf_activity/nested/outer_05_inner_03_predictions.csv"
+    output: {chosen: "{results}/tf_activity/nested/chosen_components.csv", inner_metrics: "{results}/tf_activity/nested/inner_cv_metrics.csv"}
+    params: {folds: prediction.folds, inner_folds: tf_activity.inner_folds, variants: tf_activity.variants,
+             component_grid: tf_activity.component_grid, tie_tol: tf_activity.tie_tol}
+
+  - name: tf_activity_nested_o1_final     # final fit of outer fold 1 (chosen PCs, all outcomes)
+    module: tf_activity
+    script: scripts/tf_activity/nested_task.R
+    env: analysis
+    input: {<<: *tf_nested_in, chosen: "{results}/tf_activity/nested/chosen_components.csv"}
+    output:
+      {predictions: "{results}/tf_activity/nested/outer_01_final_predictions.csv",
+       covariate_scaling: "{results}/tf_activity/nested/outer_01_final_covariate_scaling.csv", gene_scaling: "{results}/tf_activity/nested/outer_01_final_gene_scaling.csv",
+       pca_summary: "{results}/tf_activity/nested/outer_01_final_pca_summary.csv", fit_diagnostics: "{results}/tf_activity/nested/outer_01_final_fit_diagnostics.csv",
+       design_audit: "{results}/tf_activity/nested/outer_01_final_design_audit.csv", warnings: "{results}/tf_activity/nested/outer_01_final_warnings.csv",
+       fitted: "{results}/tf_activity/nested/outer_01_final_fitted_pipeline.rds",
+       null_reference: "{results}/tf_activity/nested/outer_01_final_null_reference.csv"}
+    params: {<<: *tf_nested_params, outer: tf_activity.outer_numbers.o1, inner: tf_activity.inner_numbers.final}
+
+  - name: tf_activity_nested_o2_final     # final fit of outer fold 2 (chosen PCs, all outcomes)
+    module: tf_activity
+    script: scripts/tf_activity/nested_task.R
+    env: analysis
+    input: {<<: *tf_nested_in, chosen: "{results}/tf_activity/nested/chosen_components.csv"}
+    output:
+      {predictions: "{results}/tf_activity/nested/outer_02_final_predictions.csv",
+       covariate_scaling: "{results}/tf_activity/nested/outer_02_final_covariate_scaling.csv", gene_scaling: "{results}/tf_activity/nested/outer_02_final_gene_scaling.csv",
+       pca_summary: "{results}/tf_activity/nested/outer_02_final_pca_summary.csv", fit_diagnostics: "{results}/tf_activity/nested/outer_02_final_fit_diagnostics.csv",
+       design_audit: "{results}/tf_activity/nested/outer_02_final_design_audit.csv", warnings: "{results}/tf_activity/nested/outer_02_final_warnings.csv",
+       fitted: "{results}/tf_activity/nested/outer_02_final_fitted_pipeline.rds",
+       null_reference: "{results}/tf_activity/nested/outer_02_final_null_reference.csv"}
+    params: {<<: *tf_nested_params, outer: tf_activity.outer_numbers.o2, inner: tf_activity.inner_numbers.final}
+
+  - name: tf_activity_nested_o3_final     # final fit of outer fold 3 (chosen PCs, all outcomes)
+    module: tf_activity
+    script: scripts/tf_activity/nested_task.R
+    env: analysis
+    input: {<<: *tf_nested_in, chosen: "{results}/tf_activity/nested/chosen_components.csv"}
+    output:
+      {predictions: "{results}/tf_activity/nested/outer_03_final_predictions.csv",
+       covariate_scaling: "{results}/tf_activity/nested/outer_03_final_covariate_scaling.csv", gene_scaling: "{results}/tf_activity/nested/outer_03_final_gene_scaling.csv",
+       pca_summary: "{results}/tf_activity/nested/outer_03_final_pca_summary.csv", fit_diagnostics: "{results}/tf_activity/nested/outer_03_final_fit_diagnostics.csv",
+       design_audit: "{results}/tf_activity/nested/outer_03_final_design_audit.csv", warnings: "{results}/tf_activity/nested/outer_03_final_warnings.csv",
+       fitted: "{results}/tf_activity/nested/outer_03_final_fitted_pipeline.rds",
+       null_reference: "{results}/tf_activity/nested/outer_03_final_null_reference.csv"}
+    params: {<<: *tf_nested_params, outer: tf_activity.outer_numbers.o3, inner: tf_activity.inner_numbers.final}
+
+  - name: tf_activity_nested_o4_final     # final fit of outer fold 4 (chosen PCs, all outcomes)
+    module: tf_activity
+    script: scripts/tf_activity/nested_task.R
+    env: analysis
+    input: {<<: *tf_nested_in, chosen: "{results}/tf_activity/nested/chosen_components.csv"}
+    output:
+      {predictions: "{results}/tf_activity/nested/outer_04_final_predictions.csv",
+       covariate_scaling: "{results}/tf_activity/nested/outer_04_final_covariate_scaling.csv", gene_scaling: "{results}/tf_activity/nested/outer_04_final_gene_scaling.csv",
+       pca_summary: "{results}/tf_activity/nested/outer_04_final_pca_summary.csv", fit_diagnostics: "{results}/tf_activity/nested/outer_04_final_fit_diagnostics.csv",
+       design_audit: "{results}/tf_activity/nested/outer_04_final_design_audit.csv", warnings: "{results}/tf_activity/nested/outer_04_final_warnings.csv",
+       fitted: "{results}/tf_activity/nested/outer_04_final_fitted_pipeline.rds",
+       null_reference: "{results}/tf_activity/nested/outer_04_final_null_reference.csv"}
+    params: {<<: *tf_nested_params, outer: tf_activity.outer_numbers.o4, inner: tf_activity.inner_numbers.final}
+
+  - name: tf_activity_nested_o5_final     # final fit of outer fold 5 (chosen PCs, all outcomes)
+    module: tf_activity
+    script: scripts/tf_activity/nested_task.R
+    env: analysis
+    input: {<<: *tf_nested_in, chosen: "{results}/tf_activity/nested/chosen_components.csv"}
+    output:
+      {predictions: "{results}/tf_activity/nested/outer_05_final_predictions.csv",
+       covariate_scaling: "{results}/tf_activity/nested/outer_05_final_covariate_scaling.csv", gene_scaling: "{results}/tf_activity/nested/outer_05_final_gene_scaling.csv",
+       pca_summary: "{results}/tf_activity/nested/outer_05_final_pca_summary.csv", fit_diagnostics: "{results}/tf_activity/nested/outer_05_final_fit_diagnostics.csv",
+       design_audit: "{results}/tf_activity/nested/outer_05_final_design_audit.csv", warnings: "{results}/tf_activity/nested/outer_05_final_warnings.csv",
+       fitted: "{results}/tf_activity/nested/outer_05_final_fitted_pipeline.rds",
+       null_reference: "{results}/tf_activity/nested/outer_05_final_null_reference.csv"}
+    params: {<<: *tf_nested_params, outer: tf_activity.outer_numbers.o5, inner: tf_activity.inner_numbers.final}
+
+  - name: tf_activity_evaluate              # outer held-out performance + baseline reproduction check against prediction/m0
+    module: tf_activity
+    script: scripts/tf_activity/evaluate.py
+    env: analysis
+    input:
+      model_input: "{results}/prediction/m0/model_input.csv"
+      participant_folds: "{results}/prediction/m0/participant_folds.csv"
+      pred_o1: "{results}/tf_activity/nested/outer_01_final_predictions.csv"
+      null_o1: "{results}/tf_activity/nested/outer_01_final_null_reference.csv"
+      baseline_f1: "{results}/prediction/m0/fold_01_predictions.csv"
+      pred_o2: "{results}/tf_activity/nested/outer_02_final_predictions.csv"
+      null_o2: "{results}/tf_activity/nested/outer_02_final_null_reference.csv"
+      baseline_f2: "{results}/prediction/m0/fold_02_predictions.csv"
+      pred_o3: "{results}/tf_activity/nested/outer_03_final_predictions.csv"
+      null_o3: "{results}/tf_activity/nested/outer_03_final_null_reference.csv"
+      baseline_f3: "{results}/prediction/m0/fold_03_predictions.csv"
+      pred_o4: "{results}/tf_activity/nested/outer_04_final_predictions.csv"
+      null_o4: "{results}/tf_activity/nested/outer_04_final_null_reference.csv"
+      baseline_f4: "{results}/prediction/m0/fold_04_predictions.csv"
+      pred_o5: "{results}/tf_activity/nested/outer_05_final_predictions.csv"
+      null_o5: "{results}/tf_activity/nested/outer_05_final_null_reference.csv"
+      baseline_f5: "{results}/prediction/m0/fold_05_predictions.csv"
+    output:
+      out_of_fold_predictions: "{results}/tf_activity/out_of_fold_predictions.csv"
+      prediction_metrics: "{results}/tf_activity/prediction_metrics.csv"
+      model_comparisons: "{results}/tf_activity/model_comparisons.csv"
+      bootstrap_draws: "{results}/tf_activity/bootstrap_draws.csv"
+      participant_error_contributions: "{results}/tf_activity/participant_error_contributions.csv"
+      timewise_rmse: "{results}/tf_activity/timewise_rmse.csv"
+    params: {folds: prediction.folds, variants: tf_activity.variants, bootstrap_seed: tf_activity.bootstrap_seed,
+             bootstrap_resamples: tf_activity.bootstrap_resamples, ci_quantiles: tf_activity.ci_quantiles,
+             reproduction: tf_activity.reproduction}
+
+  - name: tf_activity_figures               # figures of the nested prediction
+    module: tf_activity
+    script: scripts/tf_activity/figures.R
+    env: analysis
+    input: {timewise_rmse: "{results}/tf_activity/timewise_rmse.csv", comparisons: "{results}/tf_activity/model_comparisons.csv"}
+    output: {fig_timewise: "{results}/figures/tf_activity/timewise_rmse.png",
+             fig_paired: "{results}/figures/tf_activity/paired_improvement.png"}

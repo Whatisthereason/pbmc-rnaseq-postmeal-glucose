@@ -1,0 +1,108 @@
+# Module figures: presentation figures drawn from the outputs of other modules (no new analysis results).
+rules:
+  # One panel per feasibility question (data, quality, identity, biology).
+  - name: talk_figures
+    module: figures
+    script: scripts/figures/talk_figures.py
+    env: analysis
+    input:
+      ingest_counts: "{results}/ingest/counts.csv"        # samples and people per loading step
+      qc_counts: "{results}/qc/counts.csv"                # samples and people per QC step
+      sex_check: "{results}/qc/sex_check.csv"
+      baseline_qc: "{results}/qc/baseline_qc.csv"
+      thresholds: "{results}/qc/thresholds.csv"
+      detectability: "{results}/qc/detectability.csv"
+    output:
+      q1_data: "{results}/figures/figures/q1_data.png"
+      q2_quality: "{results}/figures/figures/q2_quality.png"
+      q3_identity: "{results}/figures/figures/q3_identity.png"
+      q4_biology: "{results}/figures/figures/q4_biology.png"
+      slide: "{results}/figures/figures/slide.png"
+    params:
+      biology_genes: figures.biology_genes
+      robust_median: figures.robust_median
+      depth_hist_bins: figures.depth_hist_bins
+
+  # Estimated cell composition (CIBERSORT (IOBR), ABIS) and PCA before/after removing batch.
+  # Kept as one rule: the monocyte-share figure uses the people of the PCA (kept, with counts and a size factor).
+  - name: composition_figures
+    module: figures
+    script: scripts/figures/composition_figures.py
+    env: analysis
+    input:
+      keep: "{results}/expression/keep.csv"
+      analysable: "{results}/qc/analysable.csv"
+      cibersort: "{results}/deconvolution/iobr_cibersort.csv"
+      lm22_signature: "{deconvolution.lm22_path}"   # cell-type names checked against its header
+      abis: "{results}/deconvolution/abis.csv"
+      counts: "{results}/expression/counts.csv.gz"
+      size_factors: "{results}/expression/size_factors_kept.csv"
+      blood_counts: "{results}/deconvolution_validation/blood_counts.csv"
+    output:
+      lm22_composition: "{results}/figures/figures/lm22_composition.png"
+      abis_composition: "{results}/figures/figures/abis_composition.png"
+      lm22_sex_age: "{results}/figures/figures/lm22_sex_age.png"
+      pca_batch_removed: "{results}/figures/figures/pca_batch_removed.png"
+      deconv_vs_blood: "{results}/figures/figures/deconv_vs_blood.png"
+      lm22_vs_abis: "{results}/figures/figures/lm22_vs_abis.png"
+    params:
+      tde1_first_batch: figures.tde1_first_batch
+      age_group_cut: figures.age_group_cut
+      n_top_genes: figures.n_top_genes
+      n_deciles: figures.n_deciles
+      not_cell: figures.not_cell
+      group_exclude: figures.group_exclude
+      sex_age_groups: figures.sex_age_groups
+      monocyte_share: figures.monocyte_share
+      agreement_groups: figures.agreement_groups
+
+  # Tables behind the report figures (aggregates only): composition by library and by sex and age, monocyte share
+  # by decile, CIBERSORT vs ABIS agreement, PCA histograms with small counts withheld, mean glucose rise.
+  - name: report_aggregates
+    module: figures
+    script: scripts/figures/report_aggregates.py
+    env: analysis
+    input:
+      keep: "{results}/expression/keep.csv"
+      analysable: "{results}/qc/analysable.csv"
+      cibersort: "{results}/deconvolution/iobr_cibersort.csv"
+      lm22_signature: "{deconvolution.lm22_path}"   # cell-type names checked against its header
+      abis: "{results}/deconvolution/abis.csv"
+      blood_counts: "{results}/deconvolution_validation/blood_counts.csv"
+      pcs: "{results}/expression/pcs_kept.csv"
+      model_table: "{results}/prediction/model_table.csv"
+    output:
+      box_cibersort_by_chem: "{results}/figures/report/box_cibersort_by_chem.csv"
+      box_abis_by_chem: "{results}/figures/report/box_abis_by_chem.csv"
+      box_cibersort_sex_age: "{results}/figures/report/box_cibersort_sex_age.csv"
+      deciles_mono_share: "{results}/figures/report/deciles_mono_share.csv"
+      agreement_rho: "{results}/figures/report/agreement_rho.csv"
+      pca_hist_Nextera: "{results}/figures/report/pca_hist_Nextera.csv"
+      pca_hist_TDE1: "{results}/figures/report/pca_hist_TDE1.csv"
+      pca_moments: "{results}/figures/report/pca_moments.csv"
+      curve_rise: "{results}/figures/report/curve_rise.csv"
+    params:
+      tde1_first_batch: figures.tde1_first_batch
+      age_group_cut: figures.age_group_cut
+      n_deciles: figures.n_deciles
+      not_cell: figures.not_cell
+      group_exclude: figures.group_exclude
+      sex_age_groups: figures.sex_age_groups
+      monocyte_share: figures.monocyte_share
+      agreement_groups: figures.agreement_groups
+
+  # Corrected xCell per cell type: zero scores, median, library effect, agreement with CIBERSORT.
+  - name: report_xcell_by_type
+    module: figures
+    script: scripts/figures/xcell_by_type.py
+    env: analysis
+    input:
+      xcell: "{results}/deconvolution/xcell_fixed_cohort.csv"
+      analysable: "{results}/qc/analysable.csv"
+      cibersort: "{results}/deconvolution/iobr_cibersort.csv"
+      lm22_signature: "{deconvolution.lm22_path}"
+    output:
+      table: "{results}/figures/report/xcell_by_type.csv"
+    params:
+      n_people: deconvolution.xcell_fixed.cohort_n_people
+      tde1_first_batch: figures.tde1_first_batch

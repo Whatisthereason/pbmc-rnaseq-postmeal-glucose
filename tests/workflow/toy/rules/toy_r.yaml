@@ -1,0 +1,8 @@
+rules:
+  - name: r_step
+    module: toy
+    script: scripts/r_step.R
+    env: local
+    input: {b: "{results}/toy/b.txt"}
+    output: {out: "{results}/toy/r.txt"}
+    params: {factor: toy.factor, tags: toy.tags, opts: toy.opts}
